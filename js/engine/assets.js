@@ -19,6 +19,6 @@ const Assets = {
     const jobs = F.pending || []; let n = 0; for (const j of jobs) j.then(() => onProgress && onProgress(from + (1 - from) * (++n / jobs.length))); await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, max))]);
   },
   async loadAll(onProgress) {
-    let done = 0; const total = (People.EAGER.length + 2) * 1.6; await People.loadEager(() => onProgress && onProgress(++done / total));
+    let done = 0; const total = (People.EAGER.length + 1) * 1.6; await People.loadEager(() => onProgress && onProgress(++done / total));
   },
 };

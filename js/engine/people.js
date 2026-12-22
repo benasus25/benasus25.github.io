@@ -22,7 +22,8 @@ const People = {
     student: "Male_Adult_17", student2: "Female_Adult_12", dev3: "Female_Adult_08", pm: "Female_Adult_14", barista: "Female_Adult_09",
   },
   EXTRAS: ["dev1", "dev2", "dev3", "pm", "exec2", "lead"],
-  EAGER: ["visitor", "guard", "lead", "dev1", "student2"],
+  EAGER: ["visitor"],                                                    // the doors wait for you, nobody else
+  FIRST: ["guard", "sparsh", "lead", "dev1", "student2", "nova"],        // then whoever you meet first
 
   /* gaits: clip, and the speed (m/s) the actor was really moving */
   GAIT: {
@@ -59,7 +60,19 @@ const People = {
   /* one person's model; resolves once, however many ask */
   load(n) {
     const file = People.resolve(n);
-    return People._wait[file] || (People._wait[file] = Assets.gl().loadAsync(People.BASE + file + ".glb?v=1").then((g) => { People.prep(g); return (People.gltf[file] = g); }, (e) => { delete People._wait[file]; throw e; }));
+    return People._wait[file] || (People._wait[file] = Assets.gl().loadAsync(People.BASE + file + ".glb?v=1").then(async (g) => { People.prep(g); if (People.sexOf(file) === "f") await People.women(); People.gltf[file] = g; for (const f of People._due[file] || []) f(g); delete People._due[file]; return g; })
+      .catch((e) => { delete People._wait[file]; throw e; }));
+  },
+  _due: {},
+  /* someone who may walk in later: resolves when the queue (loadRest) gets to them, without jumping it */
+  when(n) {
+    const file = People.resolve(n); if (People.gltf[file]) return Promise.resolve(People.gltf[file]);
+    return Object.values(People.CAST).includes(file) ? new Promise((r) => (People._due[file] || (People._due[file] = [])).push(r)) : People.load(n);
+  },
+  /* the women's own clips; if they never arrive, borrow the men's */
+  women() {
+    const fill = () => { for (const k in People.clips.m) if (!People.clips.f[k]) People.clips.f[k] = People.clips.m[k]; };
+    return People._women || (People._women = People.loadClips("f").then(fill, (e) => { console.warn("clips:", e); fill(); }));
   },
   async loadClips(sex) {
     const g = await Assets.gl().loadAsync(People.BASE + `anims_${sex}.glb?v=1`), lib = People.clips[sex];
@@ -79,12 +92,15 @@ const People = {
     }
   },
   async loadEager(onStep) {
-    const jobs = [People.loadClips("m"), People.loadClips("f"), ...People.EAGER.map(People.load)];
+    const jobs = [People.loadClips("m"), ...People.EAGER.map(People.load)];
     for (const j of jobs) j.then(() => onStep && onStep(), (e) => { console.warn("person failed to load", e); onStep && onStep(); });
     await Promise.allSettled(jobs); if (!People.clips.m.idle_neutral_01) await People.loadClips("m"); if (!People.gltf[People.CAST.visitor]) await People.load("visitor");      // the two we can't open without get a second try
-    for (const k in People.clips.m) if (!People.clips.f[k]) People.clips.f[k] = People.clips.m[k];
   },
-  loadRest() { return ["sparsh", "nova", ...Object.keys(People.CAST)].reduce((p, n) => p.then(() => People.load(n).catch(() => 0)), Promise.resolve()); },
+  /* everyone else, two at a time, in the order you're likely to meet them */
+  loadRest() {
+    const q = [...People.FIRST, ...Object.keys(People.CAST)], one = async () => { while (q.length) await People.load(q.shift()).catch((e) => console.warn("no-show:", e)); };
+    return Promise.all([one(), one()]);
+  },
 
   /* skin, hair and cloth respond to light differently */
   prep(g) {

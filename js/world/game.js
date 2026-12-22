@@ -336,7 +336,7 @@ const Game = {
     for (const s of F.npcSpecs) {
       s.model = People.resolve(s.model);
       if (People.gltf[s.model]) F.npcs.push(People.npc(F, s));
-      else People.load(s.model).then(() => F.npcs.push(People.npc(F, s))).catch((e) => console.warn("no-show:", s.model, e));
+      else People.when(s.model).then(() => F.npcs.push(People.npc(F, s))).catch((e) => console.warn("no-show:", s.model, e));
     }
     Game.bakeAO(F);
     Game.attachDecor(F);

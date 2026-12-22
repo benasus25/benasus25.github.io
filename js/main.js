@@ -51,6 +51,8 @@
 
     const lines = ["Furnishing the building…", "Hiring the staff…", "Watering the plants…", "Brewing the espresso…", "Polishing the marble…"];
     const progress = (p) => { fill.style.width = Math.round(p * 100) + "%"; status.textContent = lines[Math.min(lines.length - 1, Math.floor(p * lines.length))]; };
+    // the square's furniture travels alongside, not after
+    ["street_lamp_01", "modular_street_seating_a", "modular_street_seating_j", "modular_street_seating_k", "pachira_aquatica_01_a", "tree_small_02"].forEach((n) => Furn.load(n).catch(() => 0));
     Assets.loadAll(progress).then(async () => {
       Game.createActors();
       // pre-build the plaza and lobby behind the splash so the first walk is smooth

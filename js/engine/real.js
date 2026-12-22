@@ -55,7 +55,10 @@ float pool(vec2 p){float n=pn(p*.32)*.55+pn(p*.9)*.3+pn(p*2.7)*.15;return smooth
 
 const Furn = {
   gltf: {}, _wait: {},
-  load(name) { return Furn._wait[name] || (Furn._wait[name] = Assets.gl().loadAsync(`assets/props/${name}.glb?v=2`).then((g) => { Assets.slim(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
+  /* six downloads at a time, first come first served: the room you're in, then the next */
+  _q: [], _n: 0,
+  turn(job) { return new Promise((ok, no) => { const go = () => { Furn._n++; job().then(ok, no).finally(() => { Furn._n--; if (Furn._q.length) Furn._q.shift()(); }); }; if (Furn._n < 6) go(); else Furn._q.push(go); }); },
+  load(name) { return Furn._wait[name] || (Furn._wait[name] = Furn.turn(() => Assets.gl().loadAsync(`assets/props/${name}.glb?v=2`)).then((g) => { Assets.slim(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
   /* put(F, name, x, z, ry, { y, s, sx, collide, pad, parent, dye }) → group; its size is known at once, the model arrives when it's loaded */
   put(F, name, x, z, ry = 0, o = {}) {
     const p = PROPS[name], g = new THREE.Group(); if (!p) { console.warn("no such prop:", name); return g; }
