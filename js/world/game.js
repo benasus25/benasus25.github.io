@@ -17,6 +17,7 @@ const U = {
     while (d < -Math.PI) d += Math.PI * 2;
     return a + d * t;
   },
+  wrap: (a) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2)),      // an angle, the short way round
   damp: (a, b, lambda, dt) => a + (b - a) * (1 - Math.exp(-lambda * dt)),
 };
 
@@ -136,7 +137,7 @@ const Game = {
       });
     };
     comp.addPass(gtao);
-    const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.5, 1.0);
+    const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.2, 0.62, 1.0);
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (sw, sh) => bloomSize(Math.max(1, Math.round(sw * 0.5)), Math.max(1, Math.round(sh * 0.5)));
     comp.addPass(bloom);
@@ -174,10 +175,10 @@ const Game = {
   },
 
   /* 2 — everything (AO, floor reflections, mirror, 8 lights) · 1 — integrated graphics · 0 — phones */
-  setQuality(q) {
+  setQuality(q, live) {
     Game.quality = q; Game.renderScale = 1;
     Game.gtao.enabled = q >= 2; Game.bloom.enabled = q >= 1 || !UI.touch;
-    Game.lightPool.forEach((p, i) => { p.l.visible = i < [4, 6, 8][q]; });
+    if (!live) Game.lightPool.forEach((p, i) => { p.l.visible = i < [4, 6, 8][q]; });      // the number of lamps is written into every shader: never change it mid-visit
     const m = q >= 2 ? 2048 : 1024; if (Game.key.shadow.mapSize.x !== m) { Game.key.shadow.mapSize.set(m, m); if (Game.key.shadow.map) { Game.key.shadow.map.dispose(); Game.key.shadow.map = null; } }
     Game._lightSnap = true; Game.onResize();
   },
@@ -204,14 +205,44 @@ const Game = {
   /* ================= bounced light =================
      photograph the finished room from its middle and light everything with that picture: marble mirrors the real
      lobby, shirts pick up the red of the carpet. Taken twice, so the second shot includes the first one's bounce. */
-  probe(F) {
-    const R = Game.renderer, S = Game.scene, hide = [Game.player && Game.player.root, Game.guide && Game.guide.root, F.markers, Game.rain, ...(F.hideInProbe || []), ...F.npcs.map((n) => n.root)].filter((o) => o && o.visible);
+  async probe(F) {
+    const R = Game.renderer, S = Game.scene, U0 = Shine.U.kRef;
     const rt = Game._cube || (Game._cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType })), cc = Game._cubeCam || (Game._cubeCam = new THREE.CubeCamera(0.15, 700, rt));
-    const at = F.probeAt || [0, 1.8, 0]; cc.position.set(at[0], at[1], at[2]); for (const o of hide) o.visible = false;
-    const fog = S.fog, ref = Shine.U.kRef.value; S.fog = null; Shine.U.kRef.value = 0; let env = null;
-    try { for (let k = 0; k < 2; k++) { cc.update(R, S); const e = Game.pmrem.fromCubemap(rt.texture); if (env) env.dispose(); env = e; S.environment = e.texture; Game.gi(F, true); } if (F.env) F.env.dispose(); F.env = env; }
-    catch (e) { console.warn("probe:", e); S.environment = Game.studio; }
-    finally { S.fog = fog; Shine.U.kRef.value = ref; for (const o of hide) o.visible = true; }
+    const at = F.probeAt || [0, 1.8, 0]; cc.position.set(at[0], at[1], at[2]);
+    if (cc.coordinateSystem !== R.coordinateSystem) { cc.coordinateSystem = R.coordinateSystem; cc.updateCoordinateSystem(); } cc.updateMatrixWorld();
+    // one face per tick, so nobody feels it; the scene is put back between ticks
+    const tick = () => document.hidden ? null : new Promise((r) => setTimeout(r, 24)); let env = null;
+    const face = (f) => {
+      const hide = [Game.player && Game.player.root, Game.guide && Game.guide.root, F.markers, Game.rain, ...(F.hideInProbe || []), ...F.npcs.map((n) => n.root)].filter((o) => o && o.visible);
+      const fog = S.fog, n = fog && fog.near, z = fog && fog.far, ref = U0.value, was = R.getRenderTarget(), auto = R.shadowMap.autoUpdate, amb = S.environment, amt = S.environmentIntensity;
+      for (const o of hide) o.visible = false; if (fog) { fog.near = 1e6; fog.far = 2e6; } U0.value = 0; R.shadowMap.autoUpdate = false;      // fog pushed away, not removed: removing it would rebuild every shader
+      if (env) { S.environment = env.texture; S.environmentIntensity = (F.mood || {}).gi || 1.15; }
+      try { R.setRenderTarget(rt, f); R.render(S, cc.children[f]); }
+      finally { R.setRenderTarget(was); R.shadowMap.autoUpdate = auto; U0.value = ref; if (fog) { fog.near = n; fog.far = z; } S.environment = amb; S.environmentIntensity = amt; for (const o of hide) o.visible = true; }
+    };
+    try {
+      for (let k = 0; k < 2; k++) {
+        for (let f = 0; f < 6; f++) { if (Game.F !== F) { if (env) env.dispose(); return; } face(f); await tick(); }
+        const e = Game.pmrem.fromCubemap(rt.texture); if (env) env.dispose(); env = e; await tick();
+      }
+      if (F.env) F.env.dispose(); F.env = env; if (Game.F === F) { S.environment = env.texture; Game.gi(F, true); }
+    } catch (e) { console.warn("probe:", e); if (env && F.env !== env) env.dispose(); if (Game.F === F) S.environment = Game.studio; }
+  },
+  /* get a floor's shaders ready off the main thread, for the buffer we draw into — compiled for the screen
+     (the default) they'd be a second set that is never used, and the real ones would stall the first frame */
+  warm(F) {
+    const R = Game.renderer, was = R.getRenderTarget(); let set = new Set();
+    R.setRenderTarget(Game.composer.renderTarget1);
+    try { set = (Game.F === F ? R.compile(Game.scene, Game.camera) : R.compile(F.group, Game.camera, Game.scene)) || set; } catch (e) { console.warn("warm:", e); } finally { R.setRenderTarget(was); }
+    // three's own compileAsync trips over a material that is thrown away while it waits; this doesn't
+    const t0 = performance.now(), ready = () => { for (const m of set) { const q = R.properties.get(m).currentProgram; if (q && !q.isReady()) return false; } return true; };
+    return new Promise((r) => { const look = () => (ready() || performance.now() - t0 > 6000 ? r() : setTimeout(look, 20)); look(); });
+  },
+  /* hand a floor's textures to the graphics card a few at a time instead of all in its first frame */
+  async upload(F) {
+    const seen = new Set(), R = Game.renderer;
+    F.group.traverse((o) => { for (const m of o.material ? [].concat(o.material) : []) for (const k in m) { const t = m[k]; if (t && t.isTexture && !t.isRenderTargetTexture && t.image && (t.image.width || t.isDataTexture || t.isCompressedTexture)) seen.add(t); } });
+    let t0 = performance.now(); for (const t of seen) { R.initTexture(t); if (performance.now() - t0 > 5) { if (!document.hidden) await new Promise((r) => setTimeout(r, 12)); t0 = performance.now(); } }
   },
   /* with real bounce in place the stand-in ambient lights step back */
   gi(F, on) {
@@ -224,7 +255,10 @@ const Game = {
     const keep = new Set(); each(now.group, (t) => keep.add(t)); if (Game.player) each(Game.player.root, (t) => keep.add(t)); each(old.group, (t) => { if (!keep.has(t)) t.dispose(); });
   },
   settle(F) {
-    Promise.all(F.pending || []).then(() => new Promise((r) => setTimeout(r, 120))).then(() => { F.settled = true; if (Game.F === F) { Game._lightSnap = true; Game.updateLights(0.016); Game.probe(F); } });
+    if (F.settling) return; F.settling = true;
+    Promise.all(F.pending || []).then(() => new Promise((r) => setTimeout(r, 120))).then(() => Game.warm(F)).then(() => Game.upload(F))
+      .then(() => { if (Game.F === F) { Game._lightSnap = true; Game.updateLights(0.016); return Game.probe(F); } })
+      .catch((e) => console.warn("settle:", e)).then(() => { F.settled = Game.F === F; F.settling = false; });      // left early: finish the job next time
   },
 
   buildRain() {
@@ -314,6 +348,7 @@ const Game = {
   },
 
   loadFloor(idx, opts = {}) {
+    Game.perf.cap = 0; Game.perf.trial = null;      // a new room is a new measurement
     const left = Game.F; if (left) left.group.visible = false;
     Game.floorIndex = idx;
     const F = Game.floorsBuilt[idx] || Game.build(idx);
@@ -349,7 +384,6 @@ const Game = {
     for (let i = 0; i < 2400; i++) Game.resetDrop(pos, i, true);
     AudioSys.setFloor(typeof idx === "number" ? CONTENT.floors[idx].audio : idx);
     if (Game.state !== "cinematic") Game.announce(idx);
-    Game.renderer.compile(Game.scene, Game.camera);
   },
 
   applyMood(m) {
@@ -584,6 +618,7 @@ const Game = {
     }
     p.animate(dt);
     p.tickBubble(dt);
+    if (Game.state !== "play" || p.sitting) p.spd = p.acc = p.tv = 0;      // whoever moves you next starts from rest
     if (Game.state !== "play") return;
     let ix = 0, iz = 0, turn = 0;
     if (!UI.isTyping()) {
@@ -619,7 +654,7 @@ const Game = {
       p.path = null; p.pending = null;
       const y = Game.cam.yaw, fx = Math.sin(y), fz = Math.cos(y), rx = -Math.cos(y), rz = Math.sin(y);
       const m = Math.max(1, Math.hypot(ix, iz));
-      dx = (fx * iz + rx * ix) / m; dz = (fz * iz + rz * ix) / m;
+      dx = (fx * iz + rx * ix) / m; dz = (fz * iz + rz * ix) / m;      // shorter than 1 on a half-pushed thumbstick
       if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.moveAcc += dt * 3; if (Tutorial.moveAcc > 2.5) Tutorial.notify("move"); }
     } else if (p.path && p.path.length) {
       // corner-cutting path follow: aim past intermediate waypoints, ease into the last one
@@ -628,7 +663,7 @@ const Game = {
       if (d < (last ? 0.16 : 0.45)) { p.path.shift(); if (!p.path.length) { p.path = null; Game.arrive(); } }
       else {
         dx = ddx / d; dz = ddz / d;
-        if (last) ease = U.clamp(d / 0.9, 0.3, 1);
+        if (last) ease = d;      // metres left: turned into a braking speed below
         // give up gracefully if something (an NPC, a chair) pins us in place
         p.stuckT = (p.stuckT || 0) + dt;
         if (p.stuckT > 0.6) { if (Math.hypot(p.x - (p.stuckX || 0), p.z - (p.stuckZ || 0)) < 0.12) { p.path = null; Game.arrive(); } p.stuckT = 0; p.stuckX = p.x; p.stuckZ = p.z; }
@@ -636,11 +671,20 @@ const Game = {
     } else if (p.pending) Game.arrive();
     // stroll for a short hop, jog for a long one, sprint on Shift: speeds the captured gaits were made for
     p.held = manual ? p.held + dt : 0;
-    const sp = (Game.keys.has("Shift") ? 5.3 : p.path && p.path.length ? (p.pathLen > 18 ? 4.6 : p.pathLen > 6 ? 3.3 : 1.7) : p.held > 0.55 ? 3.3 : 1.7) * ease;
-    // quick to start, a touch quicker to stop — feet, not ice
-    const want = Math.hypot(dx, dz) > 0;
-    p.vx = U.damp(p.vx, dx * sp, want ? 6.5 : 10, dt);
-    p.vz = U.damp(p.vz, dz * sp, want ? 6.5 : 10, dt);
+    const onPath = !!(p.path && p.path.length), hk = U.clamp((p.held - 0.3) / 1.1, 0, 1);
+    let sp = Game.keys.has("Shift") ? 5.3 : onPath ? (p.pathLen > 18 ? 4.6 : p.pathLen > 6 ? 3.3 : 1.7) : U.lerp(1.7, 3.3, hk * hk * (3 - 2 * hk));
+    if (onPath && p.path.length === 1 && ease !== 1) sp = Math.min(sp, Math.max(0.55, Math.sqrt(5 * ease)));      // brake to a stop on the mark
+    // a body has a heading and a stride: it turns towards where you point and walks where it faces, so changes of
+    // direction are arcs, about-turns are a plant and a pivot, and nothing ever slides sideways
+    const mag = Math.min(1, Math.hypot(dx, dz)), want = mag > 0, aim = want ? Math.atan2(dx, dz) : p.ry;
+    if (!p.vx && !p.vz) { p.spd = 0; p.acc = 0; }          // something stopped or moved us (a lift, a chair, a new floor)
+    let off = U.wrap(aim - p.ry);
+    const top = 9 - Math.min(3.4, p.spd * 0.8);
+    p.tv = U.damp(p.tv || 0, want ? U.clamp(off * 7, -top, top) : 0, 22, dt); p.ry = U.wrap(p.ry + p.tv * dt); off = U.wrap(aim - p.ry);
+    const turnK = 1 - U.clamp((Math.abs(off) - 0.5) / 1.5, 0, 0.9), goal = want ? sp * mag * turnK : 0;
+    p.acc = U.damp(p.acc || 0, U.clamp((goal - p.spd) * 9, -11, 7.5), 20, dt); p.spd = Math.max(0, p.spd + p.acc * dt); if (!want && p.spd < 0.05) p.spd = 0;
+    const dir = p.ry + off * (onPath ? 0.65 : 0.25);          // on a planned route, hold the line through doorways
+    p.vx = Math.sin(dir) * p.spd; p.vz = Math.cos(dir) * p.spd;
     const R = 0.3, F = Game.F;
     const ox = p.x, oz = p.z;
     let x = p.x + p.vx * dt, z = p.z + p.vz * dt;
@@ -663,20 +707,18 @@ const Game = {
       if (rd > rm) { x = F.ring.x + rx / rd * rm; z = F.ring.z + rz / rd * rm; }
     }
     p.x = x; p.z = z;
-    // what actually happened becomes the velocity (no pushing into walls at full speed)
-    if (dt > 0) { p.vx = U.lerp(p.vx, (x - ox) / dt, 0.6); p.vz = U.lerp(p.vz, (z - oz) / dt, 0.6); }
-    const speed = Math.hypot(p.vx, p.vz);
+    // what actually happened becomes the speed (no marching on the spot against a wall)
+    if (dt > 0) { const real = Math.hypot(x - ox, z - oz) / dt; if (real < p.spd) p.spd = U.lerp(p.spd, real, 0.35); }
+    const speed = p.spd;
     if (speed > 0.25) {
-      const face = Math.atan2(p.vx, p.vz);
-      let turnD = face - p.ry; while (turnD > Math.PI) turnD -= Math.PI * 2; while (turnD < -Math.PI) turnD += Math.PI * 2;
-      p.ry = U.angLerp(p.ry, face, Math.min(1, dt * (Math.abs(turnD) > 1.6 ? 11 : 8)));
+      const face = p.ry;
       if (p.layer && !p.layerOnce && p.layerName !== "sit") p.play("walk");
       // the camera drifts gently in behind you — only when you're heading away from it,
       // never while you steer it, never when strafing (that's what made walks spiral)
       if (!Game.cam.drag && Game.touch.lookId < 0 && Game.time - Game.cam.manualT > 1.6 && (!manual || iz > 0.3)) {
         let d = face - Game.cam.tYaw;
         while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-        if (Math.abs(d) < 1.15) Game.cam.tYaw += d * Math.min(1, dt * (manual ? 0.7 : 0.5) * Math.min(1, speed / 3));
+        if (Math.abs(d) < 1.3) Game.cam.tYaw += d * Math.min(1, dt * (manual ? 1.1 : 0.9) * Math.min(1, speed / 3) * Math.min(1, (Game.time - Game.cam.manualT - 1.6) / 1.5));
       }
       if (Game.cam.mode === "focus") Game.release();
     }
@@ -863,7 +905,7 @@ const Game = {
     c.sq = 0; c.still = 0;
     const f = Game.followPose();
     c.target.copy(f.look);
-    if (c.tv) c.tv.set(0, 0, 0);
+    if (c.tv) c.tv.set(0, 0, 0); c.pace = 0;
     const a = Game.armSolve(f.look, c.yaw, c.pitch, c.dist);
     c.arm = a.free; c.armY = a.y;
     Game.camera.position.copy(f.pos);
@@ -892,14 +934,18 @@ const Game = {
       while (dy < -Math.PI) { dy += Math.PI * 2; c.yaw -= Math.PI * 2; }
       c.yaw = U.damp(c.yaw, c.tYaw, 12, dt);
       c.pitch = U.damp(c.pitch, c.tPitch, 12, dt);
-      c.dist = U.damp(c.dist, c.tDist, 9, dt);
+      // the lens gives you room as you pick up speed (pivotFor already looks a little ahead)
+      const go = Game.player.sitting ? 0 : Game.player.spd || 0; c.pace = U.damp(c.pace || 0, go, 2.4, dt);
+      c.dist = U.damp(c.dist, c.tDist + c.pace * 0.13, 6, dt);
+      const fov = Game.fovFor(Game.floorIndex === "P" ? 48 : 54) + (Game.calm ? 0 : c.pace * 0.9); if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
       const piv = Game.pivotFor(Game.player);
-      // a second-order spring: the lens eases into motion and out of it (no linear snap to speed)
-      const tv = c.tv || (c.tv = new THREE.Vector3());
-      const sk = 72, sc = 2 * Math.sqrt(sk) * 0.98;
-      tv.x += (sk * (piv.x - c.target.x) - sc * tv.x) * dt; c.target.x += tv.x * dt;
-      tv.y += (sk * (piv.y - c.target.y) - sc * tv.y) * dt; c.target.y += tv.y * dt;
-      tv.z += (sk * (piv.z - c.target.z) - sc * tv.z) * dt; c.target.z += tv.z * dt;
+      // a second-order spring: the lens eases into motion and out of it. Small fixed steps feel the same at any frame rate
+      const tv = c.tv || (c.tv = new THREE.Vector3()), sk = 58, sc = 2 * Math.sqrt(sk), n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, gx = piv.x, gz = piv.z;
+      for (let i = 0; i < n; i++) {
+        tv.x += (sk * (gx - c.target.x) - sc * tv.x) * h; c.target.x += tv.x * h;
+        tv.y += (sk * (piv.y - c.target.y) - sc * tv.y) * h; c.target.y += tv.y * h;
+        tv.z += (sk * (gz - c.target.z) - sc * tv.z) * h; c.target.z += tv.z * h;
+      }
       // whiskers: when the arm is squeezed and you're not steering, swing toward open space
       if (!c.drag && Game.touch.lookId < 0 && Game.time - c.manualT > 1.2 && Game.time - (c.whiskT || 0) > 0.25) {
         c.whiskT = Game.time;
@@ -963,12 +1009,15 @@ const Game = {
     if (!F || !pool) return;
     const A = F.lightAnchors || [];
     const cam = Game.camera.position, tg = Game.cam.mode === "follow" ? Game.cam.target : (Game.rig ? Game.rig.look : Game.cam.target);
-    const fx = tg.x + (tg.x - cam.x) * 0.25, fz = tg.z + (tg.z - cam.z) * 0.25;
-    const ranked = A.slice().sort((p, q) => Math.hypot(p.position.x - fx, p.position.z - fz) / Math.max(4, p.distance)
-                                         - Math.hypot(q.position.x - fx, q.position.z - fz) / Math.max(4, q.distance));
+    // rank by where you stand, not where you look: turning the camera must not re-light the room
+    const pl = Game.player, own = Game.cam.mode === "follow" && pl, fx = own ? pl.x : tg.x + (tg.x - cam.x) * 0.25, fz = own ? pl.z : tg.z + (tg.z - cam.z) * 0.25;
+    const far = (a) => Math.hypot(a.position.x - fx, a.position.z - fz) / Math.max(4, a.distance);
+    const ranked = A.slice().sort((p, q) => far(p) - far(q)), cut = ranked[pool.length] ? far(ranked[pool.length]) : 0;
     const want = new Set(ranked.slice(0, pool.length));
+    // a lamp has already faded to nothing by the time it hands its light to the next one
+    const due = (a) => { if (!want.has(a)) return 0; if (!cut) return 1; const k = U.clamp((cut + 0.01 - far(a)) / (cut * 0.3 + 0.01), 0, 1); return k * k * (3 - 2 * k); };
     const snap = Game._lightSnap; Game._lightSnap = false;
-    for (const a of A) a.w = snap ? (want.has(a) ? 1 : 0) : U.damp(a.w, want.has(a) && (a.slot || pool.some((s) => !s.a)) ? 1 : 0, 5, dt);
+    for (const a of A) a.w = snap ? due(a) : U.damp(a.w, a.slot || pool.some((s) => !s.a) ? due(a) : 0, 2.6, dt);
     for (const s of pool) if (s.a && (s.a.w < 0.02 && !want.has(s.a))) { s.a.slot = null; s.a = null; }
     for (const a of ranked.slice(0, pool.length)) {
       if (a.slot) continue;
@@ -1004,8 +1053,16 @@ const Game = {
           if (g) want.add(g);
         }
       }
+      // hanging lamps: a ray slips between the arms of a chandelier, so ask how close it is to the line of sight
+      const veil = new Set(), hx = p.x - cam.x, hy = 1.45 - cam.y, hz = p.z - cam.z, hh = hx * hx + hy * hy + hz * hz || 1;
+      for (const h of F.hang || []) {
+        if (!h.g.children.length) continue;      // still on its way
+        const ax = h.x - cam.x, ay = h.y - cam.y, az = h.z - cam.z, t = U.clamp((ax * hx + ay * hy + az * hz) / hh, 0, 1);
+        const more = h.on ? 0.7 : 0;      // once out of the way it stays out until you're well clear
+        h.on = Math.hypot(ax - hx * t, ay - hy * t, az - hz * t) < h.r + 0.55 + more || Math.hypot(ax, ay, az) < h.r + 1.7 + more; if (h.on) { want.add(h.g); veil.add(h.g); }
+      }
       for (const g of want) if (!occ.has(g)) occ.set(g, { k: 1, mats: null });
-      for (const [g, st] of occ) st.want = want.has(g) ? 0.22 : 1;
+      for (const [g, st] of occ) st.want = veil.has(g) ? 0.05 : want.has(g) ? 0.22 : 1;
     }
     for (const [g, st] of occ) {
       st.k = U.damp(st.k, st.want === undefined ? 1 : st.want, 10, dt);
@@ -1404,9 +1461,12 @@ const Game = {
   },
 
   /* ================= main loop ================= */
-  loop() {
+  loop(ts) {
     requestAnimationFrame(Game.loop);
-    const dt = Math.min(0.05, Game.clock.getDelta());
+    // the screen's own clock, averaged over four frames: motion stays even when a frame is a little early or late
+    const now = ts || performance.now(), raw = Math.min(0.05, Math.max(0, (now - (Game._ts || now)) / 1000)), q = Game._dts || (Game._dts = []); Game._ts = now;
+    if (raw >= 0.05) q.length = 0; else { q.push(raw); if (q.length > 4) q.shift(); }      // back from a pause: start the average afresh
+    const dt = q.length ? q.reduce((a, b) => a + b, 0) / q.length : raw;
     Game.time += dt;
     const t = Game.time;
     if (Game.state === "loading") { Game.composer.render(); return; }
@@ -1430,24 +1490,30 @@ const Game = {
 
   /* keep the frame rate up: trim resolution first, then effects; give it back when there's headroom */
   governor() {
-    const pf = Game.perf, now = performance.now();
-    if (Game.state !== "play" || document.hidden || now < (pf.hold || 0)) { pf.t0 = 0; return; }        // not while an arrival is still settling
-    if (!pf.t0) { pf.t0 = now; pf.frames = 0; return; }
-    pf.frames++;
-    const span = now - pf.t0;
-    if (span < 2000) return;
-    const fps = pf.frames * 1000 / span;
-    pf.t0 = now; pf.frames = 0;
+    const pf = Game.perf, now = performance.now(), gap = now - (pf.last || now); pf.last = now;
+    if (Game.state !== "play" || document.hidden || now < (pf.hold || 0) || Game.warming || (Game.F && Game.F.settling)) { pf.t0 = 0; return; }        // not while a floor is still arriving
+    if (!pf.t0) { pf.t0 = now; pf.frames = pf.ms = pf.stall = 0; return; }
+    if (gap < 120) { pf.frames++; pf.ms += gap; } else pf.stall++;      // a one-off stall says nothing about picture quality
+    if (now - pf.t0 < 2000) return;
+    const fps = pf.stall > pf.frames ? (pf.stall + pf.frames) * 1000 / (now - pf.t0) : pf.frames * 1000 / pf.ms;
+    pf.t0 = now; pf.frames = pf.ms = pf.stall = 0;
     if (fps > 200) return;                                   // a tab coming back from the background
     let changed = false;
+    // if two steps down bought nothing, the picture isn't the problem (battery saver, a 30 Hz screen): give it back
+    if (pf.trial && fps < pf.trial.fps * 1.08) {
+      if (++pf.trial.n >= 2) { if (Game.quality !== pf.trial.q) Game.setQuality(pf.trial.q, true); Game.renderScale = pf.trial.s; pf.cap = fps; pf.trial = null; Game.onResize(); return; }
+    } else pf.trial = null;
+    if (pf.cap) { if (fps > pf.cap * 1.3) pf.cap = 0; else if (fps > pf.cap * 0.85) return; }
+    if (fps < 52 && !pf.trial) pf.trial = { fps, q: Game.quality, s: Game.renderScale, n: 0 };
     if (fps < 42) {
       pf.good = 0;
-      if (Game.quality > 0 && (Game.quality === 2 || Game.renderScale <= 0.8)) { Game.setQuality(Game.quality - 1); changed = true; }
+      if (Game.quality > 0 && (Game.quality === 2 || Game.renderScale <= 0.8)) { Game.setQuality(Game.quality - 1, true); changed = true; }
       else if (Game.renderScale > 0.6) { Game.renderScale = Math.max(0.58, Game.renderScale - 0.14); changed = true; }
     } else if (fps < 52 && Game.renderScale > 0.8) { pf.good = 0; Game.renderScale -= 0.08; changed = true; }
     else if (fps > 58) {
       if (++pf.good >= 3 && Game.renderScale < 1) { Game.renderScale = Math.min(1, Game.renderScale + 0.08); pf.good = 0; changed = true; }
     } else pf.good = 0;
+    if (!changed) pf.trial = null;
     if (changed) {
       Game.onResize();
       if (typeof Analytics !== "undefined" && !Game._qReported && (Game.quality < 2 || Game.renderScale < 0.75)) {

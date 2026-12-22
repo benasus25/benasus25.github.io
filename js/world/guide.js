@@ -27,7 +27,7 @@ const Guide = {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: Guide.glowTex(), color: 0x8fdcff, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false }));
       s.scale.setScalar(sc); root.add(s); return s;
     };
-    const glow = sm(0.8, 0.34), halo = sm(0.13, 0.9);
+    const glow = sm(0.55, 0.3), halo = sm(0.07, 0.8);
     // a short comet tail
     const trail = [];
     for (let i = 0; i < 9; i++) {
@@ -75,7 +75,7 @@ const Guide = {
     g.glow.material.rotation = Math.atan2((a2.y - b2.y) / Game.camera.aspect * 1, a2.x - b2.x);
     g.glow.scale.set(0.34 * s * (1 + g.pulse * 0.6) * (1 + g.stretch * 0.9), 0.34 * s * (1 + g.pulse * 0.6) / (1 + g.stretch * 0.4), 1);
     g.halo.scale.setScalar(0.9 + Math.sin(t * 1.7) * 0.07 + g.pulse * 0.5);
-    g.halo.material.opacity = 0.22 + g.pulse * 0.25;
+    g.halo.material.opacity = 0.09 + g.pulse * 0.16;
     // tail
     g.histT += dt;
     if (g.histT > 0.028) { g.histT = 0; g.hist.unshift(r.clone()); if (g.hist.length > 10) g.hist.pop(); }
@@ -147,21 +147,28 @@ const Guide = {
 
   /* a person turning into light: burns away from the feet up, and the sparks gather at one point */
   dissolve(F, P, to, dur, tl, at) {
-    const U1 = { uD: { value: -0.2 } }, N = 900, grp = []; const done = Guide._undissolve = () => { if (grp[0]) { F.group.remove(grp[0]); grp[0].geometry.dispose(); grp[1].dispose(); grp.length = 0; } };
-    tl.call(() => {
-      P.model.traverse((m) => {
-        if (!m.isMesh) return; const k = m.material = m.material.clone(); k.customProgramCacheKey = () => "dissolve" + m.material.type; k.transparent = false;
+    const U1 = { uD: { value: -0.2 } }, N = 900, grp = [], swap = []; const done = Guide._undissolve = () => { if (grp[0]) { F.group.remove(grp[0]); grp[0].geometry.dispose(); grp[1].dispose(); grp.length = 0; } swap.forEach(([, k]) => k.dispose()); swap.length = 0; };
+    // the shaders for this take a second to build: do that quietly now, not in the middle of the moment
+    P.model.traverse((m) => {
+        if (!m.isMesh) return; const k = m.material.clone(); swap.push([m, k]); k.customProgramCacheKey = () => "dissolve" + m.material.type; k.transparent = false;
         k.onBeforeCompile = (sh) => {
           sh.uniforms.uD = U1.uD; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vDw;").replace("#include <project_vertex>", "#include <project_vertex>\nvDw = (modelMatrix * vec4(transformed, 1.)).xyz;");
           sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uD; varying vec3 vDw; float dh(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);} float dn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(dh(i),dh(i+vec3(1,0,0)),f.x),mix(dh(i+vec3(0,1,0)),dh(i+vec3(1,1,0)),f.x),f.y),mix(mix(dh(i+vec3(0,0,1)),dh(i+vec3(1,0,1)),f.x),mix(dh(i+vec3(0,1,1)),dh(i+vec3(1,1,1)),f.x),f.y),f.z);}")
-            .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\nfloat dk = vDw.y / 1.85 + (dn(vDw * 9.) * .65 + dn(vDw * 31.) * .35 - .5) * .34 - uD; if (dk < 0.) discard; totalEmissiveRadiance += vec3(.45, .85, 1.) * (smoothstep(.07, 0., dk) * 4. + smoothstep(.34, 0., dk) * .22);");
-        }; k.needsUpdate = true; m.castShadow = false;
-      });
+            .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\nfloat dk = vDw.y / 1.85 + (dn(vDw * 9.) * .65 + dn(vDw * 31.) * .35 - .5) * mix(.34, .05, smoothstep(1.38, 1.52, vDw.y)) - uD; if (dk < 0.) discard; totalEmissiveRadiance += vec3(.45, .85, 1.) * (smoothstep(.07, 0., dk) * 4. + smoothstep(.34, 0., dk) * .22);");
+        }; k.needsUpdate = true;
+    });
+    const mt = new THREE.ShaderMaterial({ uniforms: { u: { value: 0 }, o: { value: to.clone() }, px: { value: Game.renderer.domElement.height / 720 } }, vertexShader: `attribute float del, rnd; uniform float u, px; uniform vec3 o; varying float a; void main(){ float k = clamp((u - del * .62 - rnd * .06) / .32, 0., 1.); float e = k * k * (3. - 2. * k); vec3 d = position - o; float s = rnd * 6.2832 + e * 7.; vec3 w = vec3(cos(s), sin(s * 1.3) * .6 + .4, sin(s)) * .34 * sin(e * 3.1416) * (.4 + rnd); vec3 p = o + d * (1. - e) + w; a = smoothstep(0., .12, k) * (1. - smoothstep(.9, 1., k)); vec4 q = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * q; gl_PointSize = (2.2 + rnd * 4.5) * px * 2.2 / -q.z; }`, fragmentShader: "varying float a; void main(){ float r = length(gl_PointCoord - .5) * 2.; float f = pow(max(0., 1. - r), 2.); gl_FragColor = vec4(vec3(.55, .88, 1.) * 5. * f * a, f * a); }", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const ready = () => {
+      const R = Game.renderer, was = R.getRenderTarget(), own = swap.map(([m]) => m.material); swap.forEach(([m, k]) => { m.material = k; });
+      R.setRenderTarget(Game.composer.renderTarget1); try { R.compile(P.model, Game.camera, Game.scene); R.compile(new THREE.Points(new THREE.BufferGeometry(), mt), Game.camera, Game.scene); } catch (e) { console.warn("dissolve:", e); } finally { R.setRenderTarget(was); swap.forEach(([m], i) => { m.material = own[i]; }); }
+    }; tl.call(ready, null, Math.min(1.2, at));
+    tl.call(() => {
+      swap.forEach(([m, k]) => { m.material = k; m.castShadow = false; });
       // one spark for every few points on the body, exactly where the body is now
       const src = []; P.model.updateMatrixWorld(true); P.model.traverse((m) => { if (m.isSkinnedMesh) src.push(m); }); const pos = new Float32Array(N * 3), del = new Float32Array(N), rnd = new Float32Array(N), v = new THREE.Vector3();
       for (let q = 0; q < N; q++) { const m = src[q % src.length], n = Math.floor(Math.random() * m.geometry.attributes.position.count); m.getVertexPosition(n, v); m.localToWorld(v); v.toArray(pos, q * 3); del[q] = Math.min(1, Math.max(0, v.y / 1.85)); rnd[q] = Math.random(); }
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("del", new THREE.BufferAttribute(del, 1)); g.setAttribute("rnd", new THREE.BufferAttribute(rnd, 1));
-      const mt = new THREE.ShaderMaterial({ uniforms: { u: { value: 0 }, o: { value: to.clone() }, px: { value: Game.renderer.domElement.height / 720 } }, vertexShader: `attribute float del, rnd; uniform float u, px; uniform vec3 o; varying float a; void main(){ float k = clamp((u - del * .62 - rnd * .06) / .32, 0., 1.); float e = k * k * (3. - 2. * k); vec3 d = position - o; float s = rnd * 6.2832 + e * 7.; vec3 w = vec3(cos(s), sin(s * 1.3) * .6 + .4, sin(s)) * .34 * sin(e * 3.1416) * (.4 + rnd); vec3 p = o + d * (1. - e) + w; a = smoothstep(0., .12, k) * (1. - smoothstep(.9, 1., k)); vec4 q = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * q; gl_PointSize = (2.2 + rnd * 4.5) * px * 2.2 / -q.z; }`, fragmentShader: "varying float a; void main(){ float r = length(gl_PointCoord - .5) * 2.; float f = pow(max(0., 1. - r), 2.); gl_FragColor = vec4(vec3(.55, .88, 1.) * 5. * f * a, f * a); }", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+      mt.uniforms.px.value = Game.renderer.domElement.height / 720;
       const pts = new THREE.Points(g, mt); pts.frustumCulled = false; F.group.add(pts); grp.push(pts, mt);
     }, null, at);
     tl.to(U1.uD, { value: 1.3, duration: dur * 0.72, ease: "sine.inOut" }, at + 0.05); const k = { u: 0 }; tl.to(k, { u: 1, duration: dur, ease: "none", onUpdate: () => { if (grp[1]) grp[1].uniforms.u.value = k.u; } }, at + 0.05); tl.call(done, null, at + dur + 0.1);

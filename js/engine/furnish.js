@@ -13,12 +13,12 @@
     /* ---------- light ---------- */
     chandelier(F, x, z, o = {}) {
       const h = Math.max(o.h || F.ceilH, F.ceilH), s = (o.r || 0.7) / 0.36, H = PROPS.Chandelier_03[1] * s, top = Math.min(h, h - (o.drop || 1.1) - (h - (o.h || F.ceilH)) + H * 0.62);
-      const g = Furn.put(F, "Chandelier_03", x, z, 0, { y: top, s, collide: false, noShadow: true, then: lit(0xffb765, 5) }); rod(F, x, top, h, z);
+      const g = Furn.put(F, "Chandelier_03", x, z, 0, { y: top, s, collide: false, noShadow: true, then: lit(0xffb765, 2.6) }); rod(F, x, top, h, z); (F.hang || (F.hang = [])).push({ g, x, z, y: top - H * 0.5, r: (o.r || 0.7) * 1.15 });
       Kit.light(F, x, top - H * 0.75, z, o.color || 0xffc98a, o.intensity || 2.4, o.dist || 12); return g;
     },
     pendant(F, x, z, o = {}) {
       const h = Math.max(o.h || F.ceilH, F.ceilH), drop = (o.drop || 1.2) + (h - (o.h || F.ceilH)), dome = (o.style || "dome") === "dome", name = dome ? "hanging_industrial_lamp" : "modern_ceiling_lamp_01", s = dome ? 0.62 : 0.85, H = PROPS[name][1] * s, top = Math.min(h, h - drop + H * 0.7);
-      const g = Furn.put(F, name, x, z, 0, { y: top, s, collide: false, noShadow: true, then: lit(o.color || 0xffd2a0, 3.2) }); rod(F, x, top, h, z, Kit.M(0x15161a, { rough: 0.5 }));
+      const g = Furn.put(F, name, x, z, 0, { y: top, s, collide: false, noShadow: true, then: lit(o.color || 0xffd2a0, 2.2) }); rod(F, x, top, h, z, Kit.M(0x15161a, { rough: 0.5 })); (F.hang || (F.hang = [])).push({ g, x, z, y: top - H * 0.5, r: 0.35 });
       if (o.light) Kit.light(F, x, top - H - 0.15, z, o.color || 0xffd9a0, o.intensity || 1.1, o.dist || 6); return g;
     },
     floorLamp(F, x, z, o = {}) {

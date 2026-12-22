@@ -604,3 +604,4 @@ body:has(#modal-wrap:not(.hidden)) #act, body:has(#bookview:not(.hidden)) #act {
 #lower3 span { display: block; margin-top: 5px; font-size: clamp(12px, 1.05vw, 16px); letter-spacing: 0.06em; color: rgba(255,240,214,0.86); }
 /* nothing but the picture, the caption and the name card during a scene */
 body.cinema #dir { visibility: hidden; }
+@media (max-width: 720px) { #subtitle { background: rgba(8,10,16,0.62); border-radius: 12px; padding: 8px 14px; } #subtitle:empty { padding: 0; background: none; } }

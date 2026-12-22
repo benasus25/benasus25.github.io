@@ -313,8 +313,8 @@ const Floors = {
       Kit.C(pg, 0.55, 0.47, 0.34, Kit.gold(), px, 4.03, pz, { seg: 24 });
       Kit.collide(F, px, pz, 1.1, 1.1);
     }
-    Kit.chandelier(F, 0, 1.2, { h: 4.2, drop: 1.1, r: 0.95, n: 12, intensity: 3.2, dist: 14 });
-    Kit.chandelier(F, 0, 6.8, { h: 4.2, drop: 1.0, r: 0.7, n: 10, intensity: 2.0, dist: 10 });
+    Kit.chandelier(F, 0, 1.2, { h: 4.2, drop: 0.35, r: 0.62, n: 12, intensity: 3.0, dist: 14 });
+    Kit.chandelier(F, 0, 6.8, { h: 4.2, drop: 0.3, r: 0.5, n: 10, intensity: 2.0, dist: 10 });
 
     /* ---- the lounge (south-west) with fireplace ---- */
     Kit.fireplace(F, -13.7, 5, Math.PI / 2, { stone: Look.mat("marble", 0x2a2018, { v: "rgba(217,164,65,A)", rough: 0.2, tile: 1.2 }) });

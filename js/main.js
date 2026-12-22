@@ -56,7 +56,13 @@
       // pre-build the plaza and lobby behind the splash so the first walk is smooth
       Game.build("P"); Game.floorsBuilt.P.group.visible = false;
       await Assets.furnish(Game.floorsBuilt.P, progress);
-      People.loadRest(); Game.build(0); Game.floorsBuilt[0].group.visible = false;      // the lobby fills in while you're on the square
+      // the heavy lifting happens here, behind the bar, rather than in the middle of your first steps
+      for (let k = 0; k < CONTENT.floors.length; k++) { try { Game.build(k).group.visible = false; } catch (e) { console.warn("floor", k, "didn't build:", e); } await new Promise((r) => setTimeout(r, 0)); }      // the lift copes with a missing floor
+      status.textContent = "Switching the lights on…"; Game.applyMood(Game.floorsBuilt.P.mood || {});
+      await Game.warm(Game.floorsBuilt.P); await Game.upload(Game.floorsBuilt.P); const cast = People.loadRest(), soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 15000))]);
+      // then, one floor at a time as its furniture lands: shaders for all, textures for the lobby next door
+      Game.warming = true;
+      (async () => { for (let k = 0; k < CONTENT.floors.length; k++) { const F = Game.floorsBuilt[k]; if (!F) continue; if (k === 1) await soon(cast); await soon(Promise.allSettled(F.pending || [])); await Game.warm(F); if (k === 0) await Game.upload(F); } if (Game.floorsBuilt[0]) await Game.warm(Game.floorsBuilt[0]); })().catch((e) => console.warn("warm-up:", e)).then(() => { Game.warming = false; });
       status.textContent = "The doors are open.";
       btn.disabled = false;
       btn.classList.add("ready");
@@ -109,14 +115,6 @@
       setTimeout(() => splash.remove(), 1500);
       Game.intro(() => {
         Tutorial.start();
-        // quietly furnish the upper floors while the visitor explores the plaza
-        let k = 1;
-        const next = () => {
-          if (k >= CONTENT.floors.length) return;
-          if (!Game.floorsBuilt[k]) { const F = Game.build(k); if (Game.F !== F) F.group.visible = false; }
-          k++; setTimeout(next, 900);
-        };
-        setTimeout(next, 2500);
       });
     });
   };
