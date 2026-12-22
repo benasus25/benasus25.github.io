@@ -48,11 +48,11 @@ const GradeShader = {
 };
 
 const Game = {
-  state: "loading", time: 0, dayT: 0.7,
+  state: "loading", time: 0,
   floorIndex: "P", floorsBuilt: {}, F: null,
   keys: new Set(), particles: [], events: { bell: 0 },
   nearInteract: null, hover: null, retro: false,
-  quality: 2, renderScale: 1, perf: { t0: 0, frames: 0, good: 0 },
+  calm: matchMedia("(prefers-reduced-motion: reduce)").matches, quality: 2, renderScale: 1, perf: { t0: 0, frames: 0, good: 0 },
   cam: { yaw: Math.PI, pitch: 0.42, dist: 9.5, tYaw: Math.PI, tPitch: 0.42, tDist: 9.5, mode: "follow", target: null, drag: false, dragD: 0, lx: 0, ly: 0, manualT: 0 },
   rig: null,
   touch: { moveId: -1, lookId: -1, ox: 0, oy: 0, dx: 0, dy: 0 },
@@ -76,8 +76,8 @@ const Game = {
     Game.rig = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
 
     // studio environment → soft reflections & fill on every PBR surface
-    const pmrem = new THREE.PMREMGenerator(r);
-    Game.scene.environment = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+    Game.pmrem = new THREE.PMREMGenerator(r); Game.pmrem.compileCubemapShader();
+    Game.studio = Game.scene.environment = Game.pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
     Game.scene.environmentIntensity = 0.55;
 
     Game.buildComposer();
@@ -102,6 +102,7 @@ const Game = {
     Game.key = key; Game.scene.add(key); Game.scene.add(key.target);
     Game.fill = new THREE.DirectionalLight(0x9fb8ff, 0.5);
     Game.scene.add(Game.fill); Game.scene.add(Game.fill.target);
+    Game.eye = new THREE.PointLight(0xfff1e2, 0, 7, 1.6); Game.scene.add(Game.eye);      // a soft light by the lens for faces, as on a set
     Game.flashLight = new THREE.AmbientLight(0xdfe8ff, 0);
     Game.scene.add(Game.flashLight);
 
@@ -167,127 +168,63 @@ const Game = {
      scaled live by the frame-rate governor in loop() */
   pixelRatio() {
     const dpr = window.devicePixelRatio || 1;
-    const budget = [0.9e6, 1.5e6, 2.3e6][Game.quality] || 2.3e6;
+    const budget = [0.75e6, 1.25e6, 2.1e6][Game.quality] || 2.1e6;
     const px = Math.max(1, window.innerWidth * window.innerHeight);
     return Math.max(0.5, Math.min(dpr, 1.25, Math.sqrt(budget / px)) * (Game.renderScale || 1));
   },
 
+  /* 2 — everything (AO, floor reflections, mirror, 8 lights) · 1 — integrated graphics · 0 — phones */
   setQuality(q) {
-    Game.quality = q;
-    Game.renderScale = 1;
-    Game.gtao.enabled = q >= 1;
-    Game.key.shadow.mapSize.set(q >= 2 ? 2048 : 1024, q >= 2 ? 2048 : 1024);
-    if (Game.key.shadow.map) { Game.key.shadow.map.dispose(); Game.key.shadow.map = null; }
-    Game.onResize();
+    Game.quality = q; Game.renderScale = 1;
+    Game.gtao.enabled = q >= 2; Game.bloom.enabled = q >= 1 || !UI.touch;
+    Game.lightPool.forEach((p, i) => { p.l.visible = i < [4, 6, 8][q]; });
+    const m = q >= 2 ? 2048 : 1024; if (Game.key.shadow.mapSize.x !== m) { Game.key.shadow.mapSize.set(m, m); if (Game.key.shadow.map) { Game.key.shadow.map.dispose(); Game.key.shadow.map = null; } }
+    Game._lightSnap = true; Game.onResize();
+  },
+  /* a first guess from the graphics chip; the governor takes it from there */
+  guessQuality() {
+    if (UI.touch) return 0; let n = ""; try { const gl = Game.renderer.getContext(), e = gl.getExtension("WEBGL_debug_renderer_info"); n = e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : ""; } catch (e) { /* private browsing */ }
+    if (/swiftshader|llvmpipe|basic render/i.test(n)) return 0; if (/nvidia|geforce|rtx|gtx|quadro|radeon (rx|pro)|arc\(tm\) a|apple m\d/i.test(n)) return 2; return 1;
   },
 
-  /* ================= sky, city, weather ================= */
+  /* ================= sky, city, weather =================
+     two night panoramas: the wet square around the tower at street level, and — from upstairs — a ray-traced
+     city under a photographed skyline (see SparshHQ-assets/scripts) */
   buildSky() {
-    Game.skyTex = Kit.canvasTex(512, 256, (c, w, h) => Game.drawSky(c, w, h, Game.dayT));
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(700, 32, 16), new THREE.MeshBasicMaterial({ map: Game.skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
-    Game.scene.add(sky);
-    Game.sky = sky;
-    Game.cityGroup = new THREE.Group();
-    Game.scene.add(Game.cityGroup);
-    // distant glowing towers (instanced) for depth beyond the modelled skyline
-    const winTex = Kit.canvasTex(128, 256, (c, w, h) => {
-      c.fillStyle = "#000"; c.fillRect(0, 0, w, h);
-      for (let y = 6; y < h - 6; y += 10) for (let x = 6; x < w - 6; x += 9)
-        if (Math.random() < 0.5) { c.fillStyle = Math.random() < 0.85 ? "#ffd896" : "#9ad2ff"; c.fillRect(x, y, 5, 6); }
-    });
-    const farMat = new THREE.MeshStandardMaterial({ color: 0x0c1220, roughness: 0.9, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 1.2, fog: false });
-    Game.farMat = farMat;
-    const far = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), farMat, 140);
-    const dm = new THREE.Object3D();
-    for (let i = 0; i < 140; i++) {
-      const a = (i / 140) * Math.PI * 2 + Math.sin(i * 7.7) * 0.05;
-      const rad = 230 + Math.abs(Math.sin(i * 3.3)) * 170;
-      dm.position.set(Math.cos(a) * rad, 0, Math.sin(a) * rad);
-      const bh = U.rand(40, 170);
-      dm.scale.set(U.rand(14, 30), bh, U.rand(14, 30));
-      dm.position.y = bh / 2 - 40;
-      dm.rotation.y = U.rand(0, 3);
-      dm.updateMatrix(); far.setMatrixAt(i, dm.matrix);
-    }
-    Game.cityGroup.add(far);
-    // flying traffic lanes
-    Game.cars = [];
-    for (let i = 0; i < 14; i++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), Kit.G(U.pick([0xff5f45, 0x9ad2ff, 0xffd166]), 3));
-      s.userData = { r: U.rand(90, 200), a: U.rand(0, 6.28), v: U.rand(0.02, 0.05) * (Math.random() < 0.5 ? 1 : -1), y: U.rand(8, 40) };
-      Game.cityGroup.add(s); Game.cars.push(s);
-    }
-    // helicopter with blinking beacon
-    Game.heli = new THREE.Group();
-    Kit.B(Game.heli, 3.2, 1.2, 1.4, Kit.M(0x1a1e28), 0, 0, 0, { r: 0.4 });
-    Game.heliRotor = Kit.B(Game.heli, 6, 0.05, 0.25, Kit.M(0x333a46), 0, 0.9, 0, { r: 0.02 });
-    Game.heliBeacon = Kit.S(Game.heli, 0.3, Kit.G(0xff3030, 4), 0, -0.7, 0);
-    Game.cityGroup.add(Game.heli);
+    const tex = (n) => { const t = new THREE.TextureLoader().load(`assets/sky/${n}.webp?v=1`); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+    Game.skies = { street: tex("plaza"), city: tex("skyline") };
+    Game.sky = new THREE.Mesh(new THREE.SphereGeometry(600, 64, 40), new THREE.MeshBasicMaterial({ map: Game.skies.street, side: THREE.BackSide, fog: false, depthWrite: false }));
+    Game.sky.renderOrder = -10; Game.sky.frustumCulled = false; Game.scene.add(Game.sky);
+  },
+  setSky(F) {
+    const street = F.idx === "P" || F.idx === 0, m = Game.sky.material; m.map = Game.skies[street ? "street" : "city"];
+    m.color.setScalar((street ? 0.62 : 1.15) * (F.mood.sky || 1)); Game.sky.rotation.y = F.skyTurn !== undefined ? F.skyTurn : street ? 0.95 : 0.4; Game.sky.position.y = street ? 0 : 6;
   },
 
-  buildSkyline() {
-    // Kenney City Kit skyline ring, sunk so upper floors look down on the city
-    const names = Assets.manifest.city.filter((n) => n.startsWith("building"));
-    const lowNames = Assets.manifest.city.filter((n) => n.startsWith("low-detail"));
-    Game.cityMats = new Set();
-    for (let i = 0; i < 46; i++) {
-      const a = (i / 46) * Math.PI * 2 + Math.sin(i * 5.1) * 0.04;
-      const rad = 105 + Math.abs(Math.sin(i * 2.7)) * 110;
-      const sky = i % 3 === 0;
-      const nm = sky ? U.pick(names.filter((n) => n.includes("sky"))) : (i % 3 === 1 ? U.pick(names.filter((n) => !n.includes("sky"))) : U.pick(lowNames));
-      const s = sky ? U.rand(22, 34) : nm.startsWith("low") ? U.rand(26, 38) : U.rand(26, 36);
-      const b = Assets.building(Game.cityGroup, nm, Math.cos(a) * rad, Math.sin(a) * rad, -a + Math.PI / 2, s);
-      if (b) b.traverse((m) => { if (m.isMesh) Game.cityMats.add(m.material); });
-    }
-    // night: windows glow
-    for (const m of Game.cityMats) { m.color.multiplyScalar(0.32); m.emissive = new THREE.Color(0xffd9a0); m.emissiveMap = m.map; m.emissiveIntensity = 0.0; }
-    // the city floor far below: a dark plane speckled with street lights
-    const st = Kit.canvasTex(1024, 1024, (c, w, h) => {
-      c.fillStyle = "#06080c"; c.fillRect(0, 0, w, h);
-      for (let i = 0; i < 70; i++) { c.fillStyle = "rgba(255,190,110,0.5)"; const x = Math.random() * w, y = Math.random() * h; c.fillRect(x, 0, 1.5, h); c.fillRect(0, y, w, 1.5); }
-      for (let i = 0; i < 2600; i++) { c.fillStyle = Math.random() < 0.8 ? "rgba(255,200,130,0.9)" : "rgba(150,210,255,0.9)"; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
-    });
-    st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(3, 3);
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(600, 48), new THREE.MeshBasicMaterial({ map: st, color: new THREE.Color(0.9, 0.9, 0.9), fog: false }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.3;
-    Game.cityGroup.add(ground);
+  /* ================= bounced light =================
+     photograph the finished room from its middle and light everything with that picture: marble mirrors the real
+     lobby, shirts pick up the red of the carpet. Taken twice, so the second shot includes the first one's bounce. */
+  probe(F) {
+    const R = Game.renderer, S = Game.scene, hide = [Game.player && Game.player.root, Game.guide && Game.guide.root, F.markers, Game.rain, ...(F.hideInProbe || []), ...F.npcs.map((n) => n.root)].filter((o) => o && o.visible);
+    const rt = Game._cube || (Game._cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType })), cc = Game._cubeCam || (Game._cubeCam = new THREE.CubeCamera(0.15, 700, rt));
+    const at = F.probeAt || [0, 1.8, 0]; cc.position.set(at[0], at[1], at[2]); for (const o of hide) o.visible = false;
+    const fog = S.fog, ref = Shine.U.kRef.value; S.fog = null; Shine.U.kRef.value = 0; let env = null;
+    try { for (let k = 0; k < 2; k++) { cc.update(R, S); const e = Game.pmrem.fromCubemap(rt.texture); if (env) env.dispose(); env = e; S.environment = e.texture; Game.gi(F, true); } if (F.env) F.env.dispose(); F.env = env; }
+    catch (e) { console.warn("probe:", e); S.environment = Game.studio; }
+    finally { S.fog = fog; Shine.U.kRef.value = ref; for (const o of hide) o.visible = true; }
   },
-
-  drawSky(c, w, h, dayT) {
-    const lerpC = (a, b, t) => a.map((v, i) => Math.round(U.lerp(v, b[i], t)));
-    const pal = [
-      { t: 0.0, top: [30, 40, 78], mid: [120, 110, 150], bot: [238, 160, 118] },
-      { t: 0.25, top: [70, 128, 196], mid: [140, 186, 226], bot: [214, 232, 244] },
-      { t: 0.5, top: [40, 46, 100], mid: [150, 96, 132], bot: [236, 150, 104] },
-      { t: 0.62, top: [14, 18, 44], mid: [40, 36, 80], bot: [110, 70, 96] },
-      { t: 0.78, top: [6, 9, 22], mid: [16, 22, 48], bot: [44, 46, 80] },
-      { t: 1.0, top: [30, 40, 78], mid: [120, 110, 150], bot: [238, 160, 118] },
-    ];
-    let a = pal[0], b = pal[1];
-    for (let i = 0; i < pal.length - 1; i++) if (dayT >= pal[i].t && dayT <= pal[i + 1].t) { a = pal[i]; b = pal[i + 1]; break; }
-    const f = (dayT - a.t) / (b.t - a.t || 1);
-    const top = lerpC(a.top, b.top, f), mid = lerpC(a.mid, b.mid, f), bot = lerpC(a.bot, b.bot, f);
-    const g = c.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, `rgb(${top})`); g.addColorStop(0.4, `rgb(${mid})`); g.addColorStop(0.5, `rgb(${bot})`);
-    g.addColorStop(0.56, `rgb(${bot.map((v) => v * 0.35 | 0)})`); g.addColorStop(1, "rgb(6,7,10)");
-    c.fillStyle = g; c.fillRect(0, 0, w, h);
-    const night = U.clamp(1 - Math.abs(dayT - 0.8) * 4.5, 0, 1);
-    if (night > 0.05) {
-      for (let i = 0; i < 180; i++) {
-        const sx = (Math.sin(i * 127.1) * 0.5 + 0.5) * w, sy = (Math.sin(i * 311.7) * 0.5 + 0.5) * h * 0.4;
-        c.fillStyle = `rgba(255,255,255,${night * (0.25 + (i % 4) * 0.18)})`;
-        c.fillRect(sx, sy, 1.3, 1.3);
-      }
-      c.fillStyle = `rgba(236,240,255,${night})`; c.beginPath(); c.arc(w * 0.7, h * 0.18, 9, 0, Math.PI * 2); c.fill();
-    }
-    // soft clouds
-    for (let i = 0; i < 9; i++) {
-      const cx = ((i * 97 + dayT * 900) % (w + 200)) - 100, cy = h * (0.18 + (i % 4) * 0.06);
-      const cg = c.createRadialGradient(cx, cy, 0, cx, cy, 70);
-      const cl = night > 0.5 ? "60,70,100" : "255,240,230";
-      cg.addColorStop(0, `rgba(${cl},0.18)`); cg.addColorStop(1, `rgba(${cl},0)`);
-      c.fillStyle = cg; c.fillRect(cx - 80, cy - 40, 160, 80);
-    }
+  /* with real bounce in place the stand-in ambient lights step back */
+  gi(F, on) {
+    const m = F.mood || {}, h = m.hemi || [0, 0, 1], f = m.fill || [0, 0.5];
+    Game.scene.environment = on && F.env ? F.env.texture : Game.scene.environment; Game.scene.environmentIntensity = on ? (m.gi || 1.15) : (m.env === undefined ? 0.55 : m.env);
+    Game.hemi.intensity = h[2] * (on ? 0.32 : 1); Game.fill.intensity = f[1] * (on ? 0.45 : 1);
+  },
+  rest(old, now) {
+    const T = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "alphaMap", "clearcoatMap"], each = (g, fn) => g.traverse((o) => { if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) for (const k of T) if (m[k]) fn(m[k]); });
+    const keep = new Set(); each(now.group, (t) => keep.add(t)); if (Game.player) each(Game.player.root, (t) => keep.add(t)); each(old.group, (t) => { if (!keep.has(t)) t.dispose(); });
+  },
+  settle(F) {
+    Promise.all(F.pending || []).then(() => new Promise((r) => setTimeout(r, 120))).then(() => { F.settled = true; if (Game.F === F) { Game._lightSnap = true; Game.updateLights(0.016); Game.probe(F); } });
   },
 
   buildRain() {
@@ -322,16 +259,6 @@ const Game = {
   },
 
   updateEnvironment(dt) {
-    Game.dayT = (Game.dayT + dt / 720) % 1;
-    if (Math.abs(Game.dayT - (Game._skyDrawn || -1)) > 0.004) {
-      Game._skyDrawn = Game.dayT;
-      Game.drawSky(Game.skyTex.image.getContext("2d"), 512, 256, Game.dayT);
-      Game.skyTex.needsUpdate = true;
-      const night = U.clamp(1 - Math.abs(Game.dayT - 0.8) * 4, 0, 1);
-      Game.night = night;
-      Game.farMat.emissiveIntensity = 0.2 + night * 1.4;
-      if (Game.cityMats) for (const m of Game.cityMats) m.emissiveIntensity = 0.06 + night * 0.12;
-    }
     // rain
     const want = Game.floorIndex === "P" ? 0.9 : U.clamp(0.4 + Math.sin(Game.time * 0.02) * 0.5, 0, 1);
     Game.rainLevel = U.damp(Game.rainLevel, want, 0.3, dt);
@@ -349,19 +276,12 @@ const Game = {
     AudioSys.setRain(Game.rainLevel * (Game.floorIndex === "P" ? 1 : 0.35));
     if (Game.F) for (const rg of Game.F.rainGlass) { rg.material.map.offset.y += dt * 0.08 * Game.rainLevel; rg.visible = Game.rainLevel > 0.15; }
     // thunder
-    if (Game.rainLevel > 0.6 && (Game.night || 0) > 0.5 && Math.random() < dt * 0.04) {
+    if (Game.rainLevel > 0.6 && Math.random() < dt * 0.04) {
       Game.flash = 1;
       setTimeout(() => AudioSys.thunder(), 500 + Math.random() * 800);
     }
     Game.flash = Math.max(0, (Game.flash || 0) - dt * 2.5);
     Game.flashLight.intensity = Game.flash * 1.4;
-    // traffic, helicopter
-    for (const c of Game.cars) { const u = c.userData; u.a += u.v * dt; c.position.set(Math.cos(u.a) * u.r, u.y + Game.cityGroup.userData.y0, Math.sin(u.a) * u.r); }
-    const ha = Game.time * 0.04;
-    Game.heli.position.set(Math.cos(ha) * 120, 38, Math.sin(ha) * 120);
-    Game.heli.rotation.y = -ha;
-    Game.heliRotor.rotation.y += dt * 28;
-    Game.heliBeacon.visible = Math.sin(Game.time * 6) > 0.3;
   },
 
   /* ================= floors ================= */
@@ -378,7 +298,12 @@ const Game = {
     const F = Game.makeF(idx);
     Game.buildingF = F;
     Floors[typeof idx === "number" ? CONTENT.floors[idx].key : idx](F);
-    for (const s of F.npcSpecs) F.npcs.push(People.npc(F, s));
+    // people arrive as their models do; nobody holds up the room
+    for (const s of F.npcSpecs) {
+      s.model = People.resolve(s.model);
+      if (People.gltf[s.model]) F.npcs.push(People.npc(F, s));
+      else People.load(s.model).then(() => F.npcs.push(People.npc(F, s))).catch((e) => console.warn("no-show:", s.model, e));
+    }
     Game.bakeAO(F);
     Game.attachDecor(F);
     Game.buildMarkers(F);
@@ -389,14 +314,15 @@ const Game = {
   },
 
   loadFloor(idx, opts = {}) {
-    if (Game.F) Game.F.group.visible = false;
+    const left = Game.F; if (left) left.group.visible = false;
     Game.floorIndex = idx;
     const F = Game.floorsBuilt[idx] || Game.build(idx);
     F.group.visible = true;
     Game.F = F;
     Game.applyMood(F.mood || {});
-    Game.cityGroup.position.y = -F.elevation;
-    Game.cityGroup.userData.y0 = 0;
+    if (left && left !== F) Game.rest(left, F);
+    Game.setSky(F); Game.scene.environment = F.env ? F.env.texture : Game.studio; Game.gi(F, !!F.env);
+    if (!F.env) Game.settle(F);
     const sp = opts.spawn || F.spawn;
     const p = Game.player;
     p.x = sp.x; p.z = sp.z; p.ry = sp.ry; p.vx = p.vz = 0; p.path = null; p.sitting = null; p.pending = null;
@@ -411,7 +337,7 @@ const Game = {
     F.group.add(Game.guide.root);
     // frame arrivals from a diagonal (over the shoulder), not dead-behind
     Game.cam.tYaw = sp.ry + (opts.yawOffset !== undefined ? opts.yawOffset : F.yawOffset !== undefined ? F.yawOffset : -0.6);
-    Game.cam.tDist = idx === "P" ? 9.5 : 8.6; Game.cam.tPitch = idx === "P" ? 0.36 : 0.6;
+    Game.cam.tDist = idx === "P" ? 5.6 : 4.9; Game.cam.tPitch = idx === "P" ? 0.14 : 0.2;
     Game.camera.fov = Game.fovFor(idx === "P" ? 48 : 54); Game.camera.updateProjectionMatrix();
     if (idx !== "P") Game.cam.tYaw = Game.bestYaw(Game.pivotFor(p), Game.cam.tYaw, Game.cam.tPitch, Game.cam.tDist);
     Game.snapCamera();
@@ -422,18 +348,13 @@ const Game = {
     const pos = Game.rainGeo.attributes.position.array;
     for (let i = 0; i < 2400; i++) Game.resetDrop(pos, i, true);
     AudioSys.setFloor(typeof idx === "number" ? CONTENT.floors[idx].audio : idx);
-    const meta = idx === "P" ? { name: "The Plaza", theme: "outside, in the rain", track: CONTENT.plazaTrack } : CONTENT.floors[idx];
-    if (Game.state !== "cinematic" && meta) {
-      UI.floorIntro(idx, meta);
-      const gl = idx !== 0 || Game.guide.met ? CONTENT.guideLines[idx === "P" ? "plaza" : "f" + idx] : null;
-      if (gl && !Game["_guided" + idx]) { Game["_guided" + idx] = true; setTimeout(() => Game.guideSay(gl), 2600); }
-    }
+    if (Game.state !== "cinematic") Game.announce(idx);
     Game.renderer.compile(Game.scene, Game.camera);
   },
 
   applyMood(m) {
     const d = (v, def) => (v === undefined ? def : v);
-    Game.renderer.toneMappingExposure = d(m.exposure, 1.0);
+    Game.renderer.toneMappingExposure = d(m.exposure, 1.0) * (Game.quality ? 1 : m.phone || 1);      // phones light a room with half the lamps
     const h = m.hemi || [0xdbe6ff, 0x3a2a20, 1.0];
     Game.hemi.color.setHex(h[0]); Game.hemi.groundColor.setHex(h[1]); Game.hemi.intensity = h[2];
     const k = m.key || [0xffe2bf, 2.2, [0.5, 1, 0.35]];
@@ -454,54 +375,12 @@ const Game = {
     Game.gtao.blendIntensity = d(m.ao, 0.9);
   },
 
-  changeFloor(idx) {
-    if (Game.state === "transition") return;
-    if (idx === Game.floorIndex) { UI.say("You're already here."); return; }
-    Game.state = "transition";
-    if (typeof Tutorial !== "undefined") Tutorial.notify("elevator");
-    UI.elevatorRide(idx, () => {
-      try {
-        const F = Game.floorsBuilt[idx] || Game.build(idx);
-        const sp = F.elevator ? F.elevator.spawn : null;
-        Game.loadFloor(idx, { spawn: sp });
-        Game.state = "play";
-        if (F.elevator) Game.arrivalShot(F);
-      } catch (e) {
-        console.error(e);
-        Game.state = "play"; Game.cam.mode = "follow";
-        UI.els["lift-ov"].classList.add("hidden");
-        UI.say("That floor is being renovated — try another.");
-      }
-    });
-  },
-
-  arrivalShot(F) {
-    const e = F.elevator, p = Game.player, sp = e.spawn;
-    // where the follow camera will sit once you're on your mark
-    const end = Game.followPose();
-    // step out of the car: the doors are already open and you walk to your mark (no teleport, no pop)
-    const tx = e.x + Math.sin(e.ry) * 1.25, tz = e.z + Math.cos(e.ry) * 1.25;
-    const path = Game.findPath(F, tx, tz, sp.x, sp.z);
-    if (path && path.length) {
-      p.x = tx; p.z = tz; p.ry = Math.atan2(path[0].x - tx, path[0].z - tz);
-      p.root.position.set(tx, 0, tz); p.root.rotation.set(0, p.ry, 0); p._lx = tx; p._lz = tz; p._lry = p.ry;
-      p.path = path; p.pending = null; p.stuckT = 0; p.stuckX = tx; p.stuckZ = tz;
-      p.pathLen = path.reduce((acc, w, i) => acc + Math.hypot(w.x - (i ? path[i - 1].x : tx), w.z - (i ? path[i - 1].z : tz)), 0);
-    }
-    e.st.open = 1; e.st.hold = true;
-    gsap.delayedCall(1.4, () => { e.st.hold = false; });
-    // the lens starts inside the car, over your shoulder, and eases back to the follow pose as you walk out
-    const walkT = path && path.length ? Math.max(2.2, Math.min(3.4, (p.pathLen || 0) / 2.4 + 0.4)) : 2.2;
-    Game.cam.mode = "cine";
-    if (p.tag) p.tag.visible = false;
-    Game.rig.pos.set(e.x - Math.sin(e.ry) * 0.1, 2.3, e.z - Math.cos(e.ry) * 0.1);
-    Game.rig.look.set(sp.x + Math.sin(e.ry) * 3, 1.0, sp.z + Math.cos(e.ry) * 3);
-    gsap.to(Game.rig.pos, { x: end.pos.x, y: end.pos.y, z: end.pos.z, duration: walkT, ease: "power2.inOut" });
-    gsap.to(Game.rig.look, { x: end.look.x, y: end.look.y, z: end.look.z, duration: walkT, ease: "power2.inOut", onComplete: () => {
-      if (p.tag) p.tag.visible = true;
-      if (Game.cam.mode !== "cine") return;
-      Game.snapCamera(); Game.cam.mode = "follow";
-    } });
+  /* what the building says when you arrive somewhere */
+  announce(idx) {
+    const meta = idx === "P" ? { name: "The Plaza", theme: "outside, in the rain", track: CONTENT.plazaTrack } : CONTENT.floors[idx]; if (!meta) return;
+    UI.floorIntro(idx, meta);
+    const gl = idx !== 0 || Game.guide.met ? CONTENT.guideLines[idx === "P" ? "plaza" : "f" + idx] : null;
+    if (gl && !Game["_guided" + idx]) { Game["_guided" + idx] = true; setTimeout(() => Game.guideSay(gl), 2600); }
   },
 
   /* ================= baked contact shadows ================= */
@@ -553,18 +432,15 @@ const Game = {
   /* ================= interaction markers ================= */
   buildMarkers(F) {
     const g = new THREE.Group();
-    const geo = new THREE.OctahedronGeometry(0.1, 0);
+    const geo = new THREE.SphereGeometry(0.034, 16, 12);
     const pick = new THREE.SphereGeometry(0.62, 8, 6);
     const pickMat = new THREE.MeshBasicMaterial({ visible: false });
-    const ringGeo = new THREE.RingGeometry(0.2, 0.26, 32);
+    const ringGeo = new THREE.RingGeometry(0.075, 0.084, 48);
     for (const it of F.interact) {
       const m = new THREE.Group();
-      const gem = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc861).multiplyScalar(2.2) }));
-      gem.scale.y = 1.5;
+      const gem = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe6b8).multiplyScalar(1.5) }));
       m.add(gem);
       const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc861).multiplyScalar(1.5), transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = -it.y + 0.03;
       m.add(ring);
       const hit = new THREE.Mesh(pick, pickMat);
       hit.userData.interact = it;
@@ -593,10 +469,10 @@ const Game = {
       gem.visible = Math.hypot(cp.x - it.x, cp.y - m.position.y, cp.z - it.z) > 3.4;
       const hot = it === Game.nearInteract || it === Game.hover;
       const s = U.damp(gem.scale.x, hot ? 1.8 : 1, 10, dt);
-      gem.scale.set(s, s * 1.5, s);
+      gem.scale.setScalar(s);
       gem.rotation.y += dt * (hot ? 3 : 1.2);
-      ring.material.opacity = (hot ? 0.75 : 0.35) * U.clamp((13 - d) / 4, 0, 1);
-      ring.scale.setScalar(1 + (hot ? Math.sin(t * 5) * 0.15 : 0));
+      ring.quaternion.copy(Game.camera.quaternion); ring.material.opacity = (hot ? 0.95 : 0.5) * U.clamp((9 - d) / 3, 0, 1); gem.visible = gem.visible && d < 9; ring.visible = gem.visible;
+      ring.scale.setScalar(hot ? 1.5 + Math.sin(t * 4) * 0.12 : 1 + Math.sin(t * 1.6 + seed) * 0.06);
     }
   },
 
@@ -682,14 +558,9 @@ const Game = {
 
   /* ================= player & guide ================= */
   createActors() {
-    const P = People.make("character-male-c", { x: 0, z: 6 });
-    Object.assign(P, { x: 0, z: 6, ry: Math.PI, vx: 0, vz: 0, path: null, sitting: null, stepAcc: 0 });
+    const P = People.make("visitor", { x: 0, z: 6 });
+    Object.assign(P, { x: 0, z: 6, ry: Math.PI, vx: 0, vz: 0, path: null, sitting: null, held: 0, onStep: () => { if (Game.state === "play" || Game.state === "cinematic") AudioSys.sfx("step"); } });
     Game.player = P;
-    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: Kit.canvasTex(256, 64, (c) => {
-      c.font = `800 30px ${Kit.FONT}`; c.textAlign = "center"; c.fillStyle = "rgba(255,255,255,0.85)";
-      c.shadowColor = "rgba(0,0,0,0.6)"; c.shadowBlur = 6; c.fillText("YOU", 128, 44);
-    }), transparent: true, depthWrite: false }));
-    tag.scale.set(0.7, 0.18, 1); tag.position.y = People.H + 0.28; P.root.add(tag); P.tag = tag;
 
     Guide.create();
   },
@@ -732,12 +603,12 @@ const Game = {
       if (ix || iz || p.path) {
         // get up: a short rise back to where you stood, then you're free to move
         gsap.killTweensOf(p);
-        p.sitting = null; p.rise = 0.3; p.riseFrom = { x: p.x, z: p.z, y: p.root.position.y }; p.play("idle", 0.3);
+        p.sitting = null; p.rise = 0.7; p.riseFrom = { x: p.x, z: p.z, y: p.root.position.y }; p.play("idle", 0.3);
       } else { p.play("sit"); p.root.position.set(p.x, p.sitY !== undefined ? p.sitY : (p.seatY || 0), p.z); p.root.rotation.y = p.ry; return; }
     }
     if (p.rise > 0) {
       p.rise -= dt;
-      const k = 1 - Math.max(0, p.rise) / 0.3, e = k * k * (3 - 2 * k), f = p.riseFrom;
+      const k = 1 - Math.max(0, p.rise) / 0.7, e = k * k * (3 - 2 * k), f = p.riseFrom;
       p.x = f.x + (p.standX - f.x) * e; p.z = f.z + (p.standZ - f.z) * e;
       p.root.position.set(p.x, f.y * (1 - e), p.z);
       if (p.rise > 0) return;
@@ -763,12 +634,13 @@ const Game = {
         if (p.stuckT > 0.6) { if (Math.hypot(p.x - (p.stuckX || 0), p.z - (p.stuckZ || 0)) < 0.12) { p.path = null; Game.arrive(); } p.stuckT = 0; p.stuckX = p.x; p.stuckZ = p.z; }
       }
     } else if (p.pending) Game.arrive();
-    const run = Game.keys.has("Shift") || (p.path && p.path.length > 0 && p.pathLen > 9);
-    const sp = (run ? 6.2 : 3.8) * ease;
+    // stroll for a short hop, jog for a long one, sprint on Shift: speeds the captured gaits were made for
+    p.held = manual ? p.held + dt : 0;
+    const sp = (Game.keys.has("Shift") ? 5.3 : p.path && p.path.length ? (p.pathLen > 18 ? 4.6 : p.pathLen > 6 ? 3.3 : 1.7) : p.held > 0.55 ? 3.3 : 1.7) * ease;
     // quick to start, a touch quicker to stop — feet, not ice
     const want = Math.hypot(dx, dz) > 0;
-    p.vx = U.damp(p.vx, dx * sp, want ? 13 : 17, dt);
-    p.vz = U.damp(p.vz, dz * sp, want ? 13 : 17, dt);
+    p.vx = U.damp(p.vx, dx * sp, want ? 6.5 : 10, dt);
+    p.vz = U.damp(p.vz, dz * sp, want ? 6.5 : 10, dt);
     const R = 0.3, F = Game.F;
     const ox = p.x, oz = p.z;
     let x = p.x + p.vx * dt, z = p.z + p.vz * dt;
@@ -797,15 +669,8 @@ const Game = {
     if (speed > 0.25) {
       const face = Math.atan2(p.vx, p.vz);
       let turnD = face - p.ry; while (turnD > Math.PI) turnD -= Math.PI * 2; while (turnD < -Math.PI) turnD += Math.PI * 2;
-      p.ry = U.angLerp(p.ry, face, Math.min(1, dt * (Math.abs(turnD) > 1.6 ? 20 : 14)));
+      p.ry = U.angLerp(p.ry, face, Math.min(1, dt * (Math.abs(turnD) > 1.6 ? 11 : 8)));
       if (p.layer && !p.layerOnce && p.layerName !== "sit") p.play("walk");
-      // footsteps land when the feet do: both clips touch down at half-cycle marks
-      const A = p.cur && (p.cur === p.actions.walk || p.cur === p.actions.sprint) ? p.cur : null;
-      if (A) {
-        const half = ((A.time / A.getClip().duration) % 1) < 0.5 ? 0 : 1;
-        if (p._stepHalf !== undefined && half !== p._stepHalf) AudioSys.sfx("step");
-        p._stepHalf = half;
-      }
       // the camera drifts gently in behind you — only when you're heading away from it,
       // never while you steer it, never when strafing (that's what made walks spiral)
       if (!Game.cam.drag && Game.touch.lookId < 0 && Game.time - Game.cam.manualT > 1.6 && (!manual || iz > 0.3)) {
@@ -817,7 +682,6 @@ const Game = {
     }
     p.root.position.set(p.x, 0, p.z);
     p.root.rotation.set(0, p.ry, 0);
-    if (Game.cam.mode === "follow" || Game.cam.mode === "focus") p.tag.material.opacity = U.clamp((Game.cam.dist - 4) / 3, 0, 0.85);
   },
 
   walkTo(x, z, pending) {
@@ -844,7 +708,7 @@ const Game = {
     while (d0 > Math.PI) d0 -= Math.PI * 2; while (d0 < -Math.PI) d0 += Math.PI * 2;
     gsap.killTweensOf(p, "ry");
     gsap.to(p, { ry: p.ry + d0, duration: 0.28, ease: "power2.out", onUpdate: () => p.root.rotation.set(0, p.ry, 0) });
-    p.play("interact-right", 0.18, true);
+    p.play(it.press ? "press" : "think", 0.3, true);
     AudioSys.sfx("blip");
     if (it.focus) Game.focusOn(it.focus);
     it.fn();
@@ -856,13 +720,13 @@ const Game = {
     if (p.sitting) return;
     p.standX = p.x; p.standZ = p.z;
     p.sitting = true; p.path = null; p.rise = 0;
-    p.seatY = seat.y || 0; p.sitY = 0;
+    p.seatY = (seat.y || People.SEAT) - People.SEAT; p.sitY = 0;
     p.vx = p.vz = 0;
     // turn and lower onto the seat over a beat (not a teleport onto it)
     let d = seat.ry - p.ry; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
     gsap.killTweensOf(p);
-    gsap.to(p, { x: seat.x, z: seat.z, ry: p.ry + d, sitY: p.seatY, duration: 0.42, ease: "power2.inOut" });
-    p.play("sit", 0.3);
+    gsap.to(p, { x: seat.x, z: seat.z, ry: p.ry + d, sitY: p.seatY, duration: 0.85, ease: "power2.inOut" });
+    p.play("sit", 0.5);
     AudioSys.sfx("pop");
     UI.say(CONTENT.texts.sit);
   },
@@ -1019,7 +883,9 @@ const Game = {
     if (c.mode === "cine" || c.mode === "focus") {
       cam.position.copy(Game.rig.pos);
       cam.lookAt(Game.rig.look);
+      Game.eye.position.set(cam.position.x, cam.position.y + 0.55, cam.position.z); Game.eye.intensity = c.mode === "cine" ? 2.6 : 0;
     } else {
+      Game.eye.intensity = 0;
       // smooth the orbit parameters (not the position) → turns swing around you, never cut across
       let dy = c.tYaw - c.yaw;
       while (dy > Math.PI) { dy -= Math.PI * 2; c.yaw += Math.PI * 2; }
@@ -1093,7 +959,7 @@ const Game = {
   /* light pool: the 8 fixtures nearest to what you're looking at get real lights; the rest fade out
      (their bulbs and lampshades still glow — that's emissive + bloom, not a light) */
   updateLights(dt) {
-    const F = Game.F, pool = Game.lightPool;
+    const F = Game.F, pool = Game.lightPool && Game.lightPool.filter((s) => s.l.visible);
     if (!F || !pool) return;
     const A = F.lightAnchors || [];
     const cam = Game.camera.position, tg = Game.cam.mode === "follow" ? Game.cam.target : (Game.rig ? Game.rig.look : Game.cam.target);
@@ -1243,7 +1109,7 @@ const Game = {
       Game.keys.add(k);
       if (Game.state !== "play") return;
       if (k === "e" || k === "Enter") Game.tryInteract();
-      if (k === "v") { const P = Game.floorIndex === "P", close = Game.cam.tDist > 5; Game.cam.tDist = close ? 4.2 : P ? 9.5 : 8.6; Game.cam.tPitch = close ? 0.32 : P ? 0.36 : 0.6; Game.cam.manualT = Game.time; }
+      if (k === "v") { const P = Game.floorIndex === "P", close = Game.cam.tDist > 3.6; Game.cam.tDist = close ? 2.9 : P ? 5.6 : 4.9; Game.cam.tPitch = close ? 0.32 : P ? 0.36 : 0.6; Game.cam.manualT = Game.time; }
       if (k === "m") UI.muteToggle();
       if (k === "f") UI.openElevator();
       if (k === "c") { if (Game.floorIndex === 0) ChatBot.toggle(); else Game.guideSay("NOVA's at the front desk on Floor 0 — or press F for the elevator."); }
@@ -1282,7 +1148,7 @@ const Game = {
       } else if (e.target === cv) Game.hoverAt(e.clientX, e.clientY);
     });
     cv.addEventListener("wheel", (e) => {
-      Game.cam.tDist = U.clamp(Game.cam.tDist * (1 + e.deltaY * 0.0012), 3, Game.floorIndex === "P" ? 18 : 13);
+      Game.cam.tDist = U.clamp(Game.cam.tDist * (1 + e.deltaY * 0.0012), 2.2, Game.floorIndex === "P" ? 16 : 11);
       Game.cam.manualT = Game.time;
     }, { passive: true });
 
@@ -1323,7 +1189,7 @@ const Game = {
           if (T.pinchId >= 0) {
             const d = Math.hypot(T.px - T.lx, T.py - T.ly);
             if (T.pd > 10 && d > 10) {
-              Game.cam.tDist = U.clamp(Game.cam.tDist * (T.pd / d), 3, Game.floorIndex === "P" ? 18 : 13);
+              Game.cam.tDist = U.clamp(Game.cam.tDist * (T.pd / d), 2.2, Game.floorIndex === "P" ? 16 : 11);
               Game.cam.manualT = Game.time;
               if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.lookAcc += 0.05; if (Tutorial.lookAcc > 0.8) Tutorial.notify("look"); }
             }
@@ -1482,7 +1348,7 @@ const Game = {
   },
 
   setRetro(on) {
-    Game.retro = on;
+    Game.retro = on; Shine.U.kRef.value = 0;
     AudioSys.retro = on;
     Game.renderer.setPixelRatio(on ? 0.2 : Game.pixelRatio());
     Game.onResize();
@@ -1493,6 +1359,7 @@ const Game = {
 
   /* ================= intro cinematic ================= */
   intro(done) {
+    Game.perf.hold = performance.now() + 14000;
     Game.state = "cinematic";
     Game.loadFloor("P", { yawOffset: 0 });
     Game.cam.mode = "cine";
@@ -1501,13 +1368,17 @@ const Game = {
     // one continuous crane move (sky → street → over your shoulder): a single eased curve, so the
     // lens never stops dead halfway and starts again
     const end = Game.followPose();
-    const path = new THREE.CatmullRomCurve3([new THREE.Vector3(38, 34, 46), new THREE.Vector3(6, 13, 30), new THREE.Vector3(-9, 7, 22), end.pos.clone()], false, "centripetal");
-    const aim = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 16, -14), new THREE.Vector3(0, 10, -13), new THREE.Vector3(0, 7, -12), end.look.clone()], false, "centripetal");
+    // low over the wet stone with the sign shining in it, up the face of the tower, and down behind your shoulder
+    const V = (x, y, z) => new THREE.Vector3(x, y, z), path = new THREE.CatmullRomCurve3([V(4.4, 0.34, 11.7), V(3.0, 0.55, 12.0), V(0.9, 1.5, 12.7), V(-0.7, 2.1, 13.6), end.pos.clone()], false, "centripetal");
+    const aim = new THREE.CatmullRomCurve3([V(1.5, 0.1, -3), V(0.6, 6.5, -11), V(0.8, 14, -12), V(0.3, 6, -11), end.look.clone()], false, "centripetal");
     rig.pos.copy(path.getPoint(0)); rig.look.copy(aim.getPoint(0));
     const k = { u: 0 };
     const tl = gsap.timeline({ onComplete: () => { Game.snapCamera(); Game.cam.mode = "follow"; Game.state = "play"; UI.letterbox(false); done && done(); } });
-    tl.to(k, { u: 1, duration: 6.4, ease: "power2.inOut", onUpdate: () => { path.getPoint(k.u, rig.pos); aim.getPoint(k.u, rig.look); } }, 0);
+    tl.to(k, { u: 1, duration: 8.2, ease: "sine.inOut", onUpdate: () => { path.getPoint(k.u, rig.pos); aim.getPoint(k.u, rig.look); } }, 0);
     tl.call(() => UI.title("SPARSH HQ", "a building you can walk through"), null, 0.8);
+    // a click or a key hurries it along; reduced motion goes straight to the square
+    const hurry = (e) => { if (e.type === "pointerdown" || ["Escape", " ", "Enter"].includes(e.key)) tl.timeScale(6); }; setTimeout(() => { if (tl.isActive()) { addEventListener("pointerdown", hurry, true); addEventListener("keydown", hurry, true); } }, 600);
+    tl.eventCallback("onComplete", ((f) => () => { removeEventListener("pointerdown", hurry, true); removeEventListener("keydown", hurry, true); f(); })(tl.eventCallback("onComplete"))); if (Game.calm) tl.progress(0.98);
   },
 
   /* the ending: you walk out into the rain, the lens lets go of you and rises up the tower */
@@ -1523,12 +1394,13 @@ const Game = {
     const walk = { z: 9.2 };
     // ease into the walk and out of it: the legs follow the measured speed, so the stride does too
     gsap.to(walk, { z: 15.5, duration: 5.5, ease: "sine.inOut", onUpdate: () => { p.z = walk.z; p.root.position.z = walk.z; }, onComplete: () => p.play("idle", 0.4) });
-    rig.pos.set(1.6, 1.9, 13.2); rig.look.set(0, 1.4, 9.4);
+    // stay low: the photographed square only lines up with the plaza near eye level
+    rig.pos.set(1.5, 1.6, 13.4); rig.look.set(0, 1.45, 9.4);
     const tl = gsap.timeline();
-    tl.to(rig.look, { x: 0, y: 1.5, z: 15, duration: 4.5, ease: "sine.inOut" }, 0);
-    tl.to(rig.pos, { x: 4.5, y: 3.2, z: 20, duration: 4.5, ease: "sine.inOut" }, 0);
-    tl.to(rig.pos, { x: -16, y: 22, z: 44, duration: 10, ease: "power1.inOut" }, 4.2);
-    tl.to(rig.look, { x: 0, y: 18, z: -12, duration: 10, ease: "power1.inOut" }, 4.2);
+    tl.to(rig.pos, { x: 1.9, y: 1.5, z: 19.6, duration: 5.2, ease: "sine.inOut" }, 0);
+    tl.to(rig.look, { x: 0, y: 1.6, z: 14, duration: 5.2, ease: "sine.inOut" }, 0);
+    tl.to(rig.pos, { x: -1.6, y: 1.25, z: 24.5, duration: 9, ease: "sine.inOut" }, 4.8);
+    tl.to(rig.look, { x: 0, y: 5.4, z: 4, duration: 9, ease: "sine.inOut" }, 4.8);
   },
 
   /* ================= main loop ================= */
@@ -1552,14 +1424,14 @@ const Game = {
     Game.updateParticles(dt);
     Game.grade.uniforms.uTime.value = t;
     if (Game.retro) Game.renderer.render(Game.scene, Game.camera);
-    else Game.composer.render();
+    else { Shine.render(); Game.composer.render(); }
     Game.governor();
   },
 
   /* keep the frame rate up: trim resolution first, then effects; give it back when there's headroom */
   governor() {
     const pf = Game.perf, now = performance.now();
-    if (Game.state !== "play" || document.hidden) { pf.t0 = 0; return; }
+    if (Game.state !== "play" || document.hidden || now < (pf.hold || 0)) { pf.t0 = 0; return; }        // not while an arrival is still settling
     if (!pf.t0) { pf.t0 = now; pf.frames = 0; return; }
     pf.frames++;
     const span = now - pf.t0;
@@ -1568,11 +1440,12 @@ const Game = {
     pf.t0 = now; pf.frames = 0;
     if (fps > 200) return;                                   // a tab coming back from the background
     let changed = false;
-    if (fps < 50) {
+    if (fps < 42) {
       pf.good = 0;
-      if (Game.renderScale > 0.62) { Game.renderScale = Math.max(0.6, Game.renderScale - 0.14); changed = true; }
-      else if (Game.quality > 0) { Game.setQuality(Game.quality - 1); Game.renderScale = 0.85; changed = true; }
-    } else if (fps > 58) {
+      if (Game.quality > 0 && (Game.quality === 2 || Game.renderScale <= 0.8)) { Game.setQuality(Game.quality - 1); changed = true; }
+      else if (Game.renderScale > 0.6) { Game.renderScale = Math.max(0.58, Game.renderScale - 0.14); changed = true; }
+    } else if (fps < 52 && Game.renderScale > 0.8) { pf.good = 0; Game.renderScale -= 0.08; changed = true; }
+    else if (fps > 58) {
       if (++pf.good >= 3 && Game.renderScale < 1) { Game.renderScale = Math.min(1, Game.renderScale + 0.08); pf.good = 0; changed = true; }
     } else pf.good = 0;
     if (changed) {

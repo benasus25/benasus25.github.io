@@ -142,7 +142,7 @@ Floors.fx2 = function (F) {
     theme: { wood: 0xc9a77a, carpet: 0x34445a, metal: 0xc0c7d2 },
     panelColor: 0xeef4ff, pcols: 8, prows: 3,
     mood: {
-      exposure: 0.84, hemi: [0xdfe8ff, 0x3a3e48, 0.75], key: [0xfff0dc, 1.7, [0.5, 1, 0.3]], fill: [0x9fb8ff, 0.4],
+      exposure: 0.8, gi: 0.95, hemi: [0xf4f1ea, 0x3a3e48, 0.6], key: [0xfff0dc, 1.7, [0.5, 1, 0.3]], fill: [0x9fb8ff, 0.4],
       env: 0.55, fog: [0x141a26, 60, 220], bloom: [0.24, 0.5, 1.05], ao: 1.0,
       grade: { tint: [0.99, 1.0, 1.04], shadow: [0.03, 0.06, 0.15], high: [0.2, 0.15, 0.08], vig: 0.34, sat: 1.05 },
     },
@@ -235,7 +235,7 @@ Floors.fx2 = function (F) {
   Kit.art(F, -18.6, 2.6, 8.82, Math.PI, 7, 2.2, 1.4);
   for (const sx of [-21.6, -15.6]) Kit.sconce(F, sx, 2.5, 8.82, Math.PI, 0xffd9a8);
   Kit.coffeeBar(F, -22.25, 6.0, HP, { w: 3.0, machine: 0x2a2e36, top: Look.mat("terrazzo", 0xeceef0, { tile: 1.2, rough: 0.3 }) });
-  F.npcSpecs.push({ model: "character-female-d", x: -20.9, z: 5.0, ry: -HP, behavior: "coffee", hold: "cup", quotes: "barista" });
+  F.npcSpecs.push({ model: "barista", x: -20.9, z: 5.0, ry: -HP, behavior: "coffee", hold: "cup", quotes: "barista" });
   Kit.plant(F, -15.0, -8.0, { kind: "fiddle", s: 1.2, pot: "concrete", interact: false });
   Kit.plant(F, -22.3, 8.3, { kind: "snake", s: 1.1, pot: "black", interact: false });
 
@@ -253,7 +253,7 @@ Floors.fx2 = function (F) {
   Kit.B(mapT, 2.0, 0.8, 1.2, Kit.M(0x14171e, { metal: 0.5 }), 0, 0.4, 0, { r: 0.03 });
   const mt = Kit.screen(F, 1.9, 1.1, Kit.screens.map, 0, 0.81, 0, 0, { parent: mapT, fps: 3, px: 256, glow: 1.2 }); mt.rotation.x = -HP;
   Kit.colLocal(F, mapT, 0, 0, 2.0, 1.2);
-  F.npcSpecs.push({ model: "character-female-e", x: -9.6, z: 3.4, ry: -2.3, behavior: "idle", quotes: "dev", greeting: "94% accurate. The ships write thank-you notes." });
+  F.npcSpecs.push({ model: "pm", x: -9.6, z: 3.4, ry: -2.3, behavior: "idle", quotes: "dev", greeting: "94% accurate. The ships write thank-you notes." });
   chapterZone(F, 1, xt, W1, W2);
 
   // ---- room 2 · Pocketpills (2023–25) — the big one: the capsule, and six systems along the wall ----
@@ -273,8 +273,8 @@ Floors.fx2 = function (F) {
     Kit.textPoster(F, [`${lab.code} · ${lab.short}`], 2.2, 0.32, bx, 3.35, 8.88, Math.PI, { fs: 34, color: Type.hex(lab.accent), bg: "#0b1018", borderCol: Type.hex(lab.accent) + "88", decor: false });
   });
   for (const x of [0.2, 2.6, 5.0, 7.4, 9.8]) Props.rail(F, x, 7.0, x, 8.9, 1.0);
-  F.npcSpecs.push({ model: "character-male-b", x: 8.6, z: 7.5, ry: Math.PI, behavior: "idle", hold: "laptop", quotes: "dev", greeting: "Camunda says the workflow is green." });
-  F.npcSpecs.push({ model: "character-female-b", x: 2.0, z: -6.9, ry: Math.PI, behavior: "idle", quotes: "dev", greeting: "Read the Pocketpills one. It's a lot of backend." });
+  F.npcSpecs.push({ model: "dev1", x: 8.6, z: 7.5, ry: Math.PI, behavior: "idle", hold: "laptop", quotes: "dev", greeting: "Camunda says the workflow is green." });
+  F.npcSpecs.push({ model: "lead", x: 2.0, z: -6.9, ry: Math.PI, behavior: "idle", quotes: "dev", greeting: "Read the Pocketpills one. It's a lot of backend." });
   chapterZone(F, 2, pp, W2, W3);
 
   // ---- room 3 · Sprinklr (now) — glass, the city, the CX core, and the stack I ship with ----
@@ -294,9 +294,9 @@ Floors.fx2 = function (F) {
   chapterZone(F, 3, sk, W3, 23);
 
   // ---- life: someone walks the whole career, portal to portal ----
-  F.npcSpecs.push({ model: "character-female-a", x: -12, z: 5.2, behavior: "route", hold: "phone", speed: 1.05, quotes: "dev",
+  F.npcSpecs.push({ model: "student2", x: -12, z: 5.2, behavior: "route", hold: "phone", speed: 1.05, quotes: "dev",
     waypoints: [[-12, 5.2, 1], [4, 5.2, 0], [20.5, 5.4, 3], [4, 6.2, 0], [-12, 6.2, 2]] });
-  F.npcSpecs.push({ model: "character-male-a", x: 16.5, z: 0.6, behavior: "route", hold: "files", speed: 1.15, quotes: "dev",
+  F.npcSpecs.push({ model: "exec2", x: 16.5, z: 0.6, behavior: "route", hold: "files", speed: 1.15, quotes: "dev",
     waypoints: [[16.5, 0.6, 3], [5, 0.6, 0], [-8.5, 0.6, 0], [-19.5, 2.2, 2], [-8.5, -0.6, 0], [5, -0.6, 0], [16.5, -0.6, 3]] });
 };
 
@@ -340,7 +340,7 @@ Floors.fp2 = function (F) {
     sides: { n: "none", s: "none", e: "none", w: "none" },
     theme: { wood: 0xc9a77a, carpet: 0x2e3a4c, metal: 0xc0c7d2 },
     mood: {
-      exposure: 0.9, hemi: [0xeef2ff, 0x4a4038, 0.85], key: [0xfff0dc, 1.8, [0.5, 1, 0.3]], fill: [0xa8c0ff, 0.45],
+      exposure: 0.95, gi: 1.05, hemi: [0xeef2ff, 0x4a4038, 0.8], key: [0xfff0dc, 1.8, [0.5, 1, 0.3]], fill: [0xa8c0ff, 0.45],
       env: 0.6, fog: [0x141a26, 60, 220], bloom: [0.26, 0.5, 1.05], ao: 1.0,
       grade: { tint: [1.0, 1.0, 1.02], shadow: [0.03, 0.05, 0.12], high: [0.22, 0.16, 0.08], vig: 0.3, sat: 1.06 },
     },
@@ -350,7 +350,7 @@ Floors.fp2 = function (F) {
   const N = 28;
   ringGlass(F, 0, 0, R, N, [0, N - 1]);
   Kit.elevator(F, 0, R - 0.9, Math.PI);
-  F.elevator.spawn = { x: 0, z: R - 5.6, ry: Math.PI }; F.spawn = F.elevator.spawn; F.yawOffset = 0;
+  F.elevator.spawn = { x: 0, z: R - 7.4, ry: Math.PI }; F.spawn = F.elevator.spawn; F.yawOffset = 0; F.probeAt = [4.5, 2, 4.5];
   // a ring of light on the ceiling and a radial floor
   // a round dais under the core, and a compass inlaid in the floor — brass rings and radials
   const brass = Kit.metal(0xc29a5b, 0.3);
@@ -423,7 +423,7 @@ Floors.fp2 = function (F) {
     extras[i](Math.sin(a) * 10.4, -Math.cos(a) * 10.4, face);
   });
   ws(F, -4.3, -10.4, 0.4, { monitors: 2, screens: ["code", "term"], npc: { quotes: "dev" } });
-  F.npcSpecs.push({ model: "character-male-f", x: 2.7, z: -8.8, ry: -2.6, behavior: "idle", hold: "laptop", quotes: "dev", greeting: "LAN only. The internet can't see us." });
+  F.npcSpecs.push({ model: "dev2", x: 2.7, z: -8.8, ry: -2.6, behavior: "idle", hold: "laptop", quotes: "dev", greeting: "LAN only. The internet can't see us." });
 
   // ---- the archive on the south-west arc ----
   const sw = [[-9.4, 7.4], [-11.2, 4.2], [-7.0, 9.6]];
@@ -461,8 +461,8 @@ Floors.fp2 = function (F) {
   for (const a of [1.75, -1.75]) Kit.plant(F, Math.sin(a) * 12.0, -Math.cos(a) * 12.0, { kind: "palm", s: 1.25, pot: "white", interact: false });
   P(F, "loungeChair", 11.2, -2.2, -HP - 0.3, { tint: { carpet: 0x2e3a4c } });
   P(F, "loungeChair", -11.2, -2.2, HP + 0.3, { tint: { carpet: 0x2e3a4c } });
-  F.npcSpecs.push({ model: "character-female-a", x: -9.0, z: 3.0, ry: -2.2, behavior: "idle", hold: "files", quotes: "student" });
-  F.npcSpecs.push({ model: "character-male-e", x: 5.6, z: 0, behavior: "route", speed: 0.95, quotes: "dev",
+  F.npcSpecs.push({ model: "dev3", x: -9.0, z: 3.0, ry: -2.2, behavior: "idle", hold: "files", quotes: "student" });
+  F.npcSpecs.push({ model: "exec", x: 5.6, z: 0, behavior: "route", speed: 0.95, quotes: "dev",
     waypoints: [[5.6, 0, 1], [3.9, -4.0, 0], [-1.6, -5.4, 2], [-5.6, -1.0, 0], [-3.6, 4.4, 0], [0.2, 6.6, 2]] });
 };
 

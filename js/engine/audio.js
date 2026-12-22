@@ -114,6 +114,14 @@ const AudioSys = {
     o.start(t); o.stop(t + dur + 0.05);
   },
 
+  /* a lift motor: two low detuned tones through a soft filter, eased in and out */
+  lift(on) {
+    const c = AudioSys.ctx; if (!c) return;
+    if (on && !AudioSys._lift) {
+      const g = c.createGain(), f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 240; g.gain.value = 0; g.connect(AudioSys.master || c.destination); f.connect(g);
+      const o = [54, 81.5, 108.6].map((hz, i) => { const n = c.createOscillator(); n.type = i ? "sine" : "sawtooth"; n.frequency.value = hz * 0.8; n.frequency.linearRampToValueAtTime(hz, c.currentTime + 0.9); n.connect(f); n.start(); return n; }); g.gain.linearRampToValueAtTime(0.05, c.currentTime + 0.6); AudioSys._lift = { g, o };
+    } else if (!on && AudioSys._lift) { const { g, o } = AudioSys._lift; AudioSys._lift = null; g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(0, c.currentTime, 0.18); for (const n of o) { n.frequency.setTargetAtTime(n.frequency.value * 0.7, c.currentTime, 0.25); n.stop(c.currentTime + 1.2); } }
+  },
   noise(dur, vol = 0.1, freq = 2000, when = 0) {
     if (!AudioSys.started || AudioSys.muted) return;
     const c = AudioSys.ctx, t = c.currentTime + when;

@@ -212,19 +212,6 @@ body.retro #scene { image-rendering: pixelated; }
 .lift-row i { font-size: 11px; color: var(--dim); font-style: normal; text-align: right; }
 
 /* elevator ride */
-#lift-ov { position: absolute; inset: 0; z-index: 40; overflow: hidden; }
-.lift-door {
-  position: absolute; top: 0; bottom: 0; width: 51%;
-  background: linear-gradient(90deg, #1d2028, #2a2e3a 60%, #363c4c);
-  transition: transform 0.8s cubic-bezier(0.65, 0, 0.35, 1); box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.5);
-}
-.lift-door.l { left: 0; transform: translateX(-101%); border-right: 2px solid #4a5468; }
-.lift-door.r { right: 0; transform: translateX(101%); border-left: 2px solid #10131a; }
-#lift-ov.closing .lift-door { transform: translateX(0); }
-#lift-disp { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); text-align: center; opacity: 0; transition: opacity 0.3s 0.65s; }
-#lift-ov.closing #lift-disp { opacity: 1; }
-#lift-f { display: block; font-size: 62px; font-weight: 800; color: var(--gold); text-shadow: 0 0 40px rgba(216, 165, 74, 0.5); }
-#lift-n { display: block; font-size: 14px; letter-spacing: 0.32em; color: var(--dim); text-transform: uppercase; margin-top: 8px; }
 
 /* guest book */
 .gb-form { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 16px 0 12px; }
@@ -574,7 +561,7 @@ body:has(#modal-wrap:not(.hidden)) #act, body:has(#bookview:not(.hidden)) #act {
   body.touch #caption { bottom: calc(80px + env(safe-area-inset-bottom)); }
   #caption { padding: 10px 14px 9px; }
   .cap-t { font-size: 15px; } .cap-l { font-size: 12.5px; }
-  #subtitle { top: calc(100px + env(safe-area-inset-top)); bottom: auto; font-size: 13.5px; max-width: 92vw; }
+  #subtitle { top: calc(126px + env(safe-area-inset-top)); bottom: auto; font-size: 13.5px; max-width: 92vw; }
   #titlecard { top: 24vh; }
   #tc-big { font-size: clamp(26px, 9vw, 44px); }
   #tutorial { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; max-width: calc(100vw - 24px); width: max-content; font-size: 12.5px; }
@@ -609,3 +596,11 @@ body:has(#modal-wrap:not(.hidden)) #act, body:has(#bookview:not(.hidden)) #act {
   .lb { display: none; }
   #dir .dir-list { max-height: 50vh; }
 }
+
+/* ---------- v9 · name card ---------- */
+#lower3 { position: absolute; left: 7vw; bottom: 17vh; padding: 4px 0 4px 18px; border-left: 3px solid var(--gold); opacity: 0; transform: translateX(-18px); transition: opacity 0.6s ease, transform 0.8s cubic-bezier(.2,.8,.2,1); pointer-events: none !important; text-shadow: 0 2px 18px rgba(0,0,0,0.85); z-index: 27; }
+#lower3.on { opacity: 1; transform: none; }
+#lower3 b { display: block; font: 700 clamp(22px, 2.6vw, 38px)/1.1 Fraunces, Georgia, serif; color: #fff; letter-spacing: 0.01em; }
+#lower3 span { display: block; margin-top: 5px; font-size: clamp(12px, 1.05vw, 16px); letter-spacing: 0.06em; color: rgba(255,240,214,0.86); }
+/* nothing but the picture, the caption and the name card during a scene */
+body.cinema #dir { visibility: hidden; }

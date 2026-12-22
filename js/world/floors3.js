@@ -224,8 +224,8 @@ extend("f0", (F) => {
   Dress.kiosk(F, 3.35, 4.7, -0.85);
   Dress.luggageCart(F, 4.6, 6.6, -0.4);
   Dress.keyRack(F, 0, -9.55, 0);
-  F.npcSpecs.push({ model: "character-male-e", x: -4.2, z: 2.2, ry: 1.3, behavior: "chat", quotes: "concierge" });
-  F.npcSpecs.push({ model: "character-female-f", x: -3.1, z: 2.6, ry: -1.9, behavior: "chat" });
+  F.npcSpecs.push({ model: "dev1", x: -4.2, z: 2.2, ry: 1.3, behavior: "chat", quotes: "concierge" });
+  F.npcSpecs.push({ model: "dev3", x: -3.1, z: 2.6, ry: -1.9, behavior: "chat" });
   for (const px of [-12.6, 12.6]) Kit.floorLamp(F, px, -1.8, { intensity: 0.9, light: false });
 });
 

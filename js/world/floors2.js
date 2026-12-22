@@ -346,7 +346,7 @@ Floors.f7 = function (F) {
     theme: { wood: 0x3a2416, carpet: 0x2a2e3a, metal: 0xd9a441 },
     panels: false,
     mood: {
-      exposure: 1.06, hemi: [0x9aa8d8, 0x201410, 0.55], key: [0xffd8a8, 1.5, [0.5, 1, 0.2]], fill: [0x6a88ff, 0.6],
+      exposure: 1.5, gi: 1.7, hemi: [0xb8b4d0, 0x302018, 0.9], key: [0xffd8a8, 1.5, [0.5, 1, 0.2]], fill: [0x6a88ff, 0.6],
       env: 0.55, fog: [0x0c1020, 60, 240], bloom: [0.55, 0.6, 0.9], ao: 1.0,
       grade: { tint: [1.03, 1.0, 0.97], shadow: [0.04, 0.06, 0.2], high: [0.32, 0.2, 0.04], vig: 0.42, sat: 1.1 },
     },
@@ -429,5 +429,5 @@ Floors.f7 = function (F) {
   Kit.plant(F, -8.8, -9.2, { kind: "monstera", s: 1.2, pot: "brass", interact: false });
   Kit.plant(F, 13.2, 9.2, { kind: "snake", s: 1.2, pot: "black", interact: false });
   Kit.football(F, 3.6, 3.4);
-  F.npcSpecs.push({ model: "character-female-e", x: 5, z: 1, behavior: "route", speed: 0.7, hold: "cup", quotes: "exec", waypoints: [[5, 1, 4], [-3, 1, 3], [-3, 3, 5], [4, 3, 2]] });
+  F.npcSpecs.push({ model: "lead", x: 5, z: 1, behavior: "route", speed: 0.7, hold: "cup", quotes: "exec", waypoints: [[5, 1, 4], [-3, 1, 3], [-3, 3, 5], [4, 3, 2]] });
 };

@@ -138,8 +138,9 @@ const Kit = {
   collide(F, cx, cz, w, d, ry = 0, o = {}) {
     const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
     const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
-    F.colliders.push({ x1: cx - hw, z1: cz - hd, x2: cx + hw, z2: cz + hd });
+    const box = { x1: cx - hw, z1: cz - hd, x2: cx + hw, z2: cz + hd }; F.colliders.push(box);
     if (o.ao !== false) F.ao.push({ x: cx, z: cz, w, d, ry, k: o.aoK || 1 });
+    return box;
   },
   // footprint given in a group's local space
   colLocal(F, g, lx, lz, w, d, o) {

@@ -21,25 +21,20 @@ const Guide = {
 
   create() {
     const root = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd8f4ff).multiplyScalar(3.2) }));
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.04, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xd8f4ff).multiplyScalar(3.2) }));
     root.add(core);
     const sm = (op, sc) => {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: Guide.glowTex(), color: 0x8fdcff, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false }));
       s.scale.setScalar(sc); root.add(s); return s;
     };
-    const glow = sm(1.0, 0.8), halo = sm(0.32, 1.9);
-    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: Kit.canvasTex(256, 64, (c) => {
-      c.font = `800 26px ${Kit.FONT}`; c.textAlign = "center"; c.shadowColor = "#57d8ff"; c.shadowBlur = 12;
-      c.fillStyle = "#e8f8ff"; c.fillText("SPARSH", 128, 40);
-    }), transparent: true, opacity: 0.7, depthWrite: false }));
-    tag.scale.set(0.5, 0.125, 1); tag.position.y = 0.24; root.add(tag);
+    const glow = sm(0.8, 0.34), halo = sm(0.13, 0.9);
     // a short comet tail
     const trail = [];
     for (let i = 0; i < 9; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: Guide.glowTex(), color: 0x7fd0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-      s.scale.setScalar(0.22 * (1 - i / 10)); trail.push(s);
+      s.scale.setScalar(0.1 * (1 - i / 10)); trail.push(s);
     }
-    const G = { root, core, glow, halo, tag, trail, hist: [], histT: 0, vel: new THREE.Vector3(), pulse: 0, met: false, cine: false, focus: null, quipT: 40 };
+    const G = { root, core, glow, halo, trail, hist: [], histT: 0, vel: new THREE.Vector3(), pulse: 0, met: false, cine: false, focus: null, quipT: 40 };
     root.visible = false;
     Game.guide = G;
     return G;
@@ -50,13 +45,13 @@ const Guide = {
     const g = Game.guide, p = Game.player;
     if (!g) return;
     if (g.trailParent !== Game.F && Game.F) { for (const s of g.trail) Game.F.group.add(s); g.trailParent = Game.F; }
-    g.root.visible = g.met || g.cine;
+    g.root.visible = (g.met || g.cine) && !g.away;
     for (const s of g.trail) s.visible = g.root.visible;
     if (!g.root.visible) return;
     const r = g.root.position;
     if (!g.cine) {
       const yaw = Game.cam.yaw, rx = -Math.cos(yaw), rz = Math.sin(yaw), fx = Math.sin(yaw), fz = Math.cos(yaw);
-      let tx = p.x + rx * 0.75 - fx * 0.35, tz = p.z + rz * 0.75 - fz * 0.35, ty = 2.0 + Math.sin(t * 2.1) * 0.07;
+      let tx = p.x + rx * 0.62 + fx * 0.25, tz = p.z + rz * 0.62 + fz * 0.25, ty = 1.78 + Math.sin(t * 2.1) * 0.05;
       if (g.focus) { tx = U.lerp(tx, g.focus.x, 0.28); tz = U.lerp(tz, g.focus.z, 0.28); ty = U.lerp(ty, Math.min(2.6, g.focus.y || 2), 0.3); }
       if (Math.hypot(tx - r.x, tz - r.z) > 9) { r.set(tx, ty, tz); g.vel.set(0, 0, 0); }
       // critically-damped spring: swoops after you, never jitters
@@ -78,8 +73,8 @@ const Guide = {
     // the glow sprite stretches the same way on screen
     const a2 = r.clone().project(Game.camera), b2 = r.clone().sub(g.vel.clone().multiplyScalar(0.1)).project(Game.camera);
     g.glow.material.rotation = Math.atan2((a2.y - b2.y) / Game.camera.aspect * 1, a2.x - b2.x);
-    g.glow.scale.set(0.8 * s * (1 + g.pulse * 0.6) * (1 + g.stretch * 0.9), 0.8 * s * (1 + g.pulse * 0.6) / (1 + g.stretch * 0.4), 1);
-    g.halo.scale.setScalar(1.9 + Math.sin(t * 1.7) * 0.15 + g.pulse * 0.9);
+    g.glow.scale.set(0.34 * s * (1 + g.pulse * 0.6) * (1 + g.stretch * 0.9), 0.34 * s * (1 + g.pulse * 0.6) / (1 + g.stretch * 0.4), 1);
+    g.halo.scale.setScalar(0.9 + Math.sin(t * 1.7) * 0.07 + g.pulse * 0.5);
     g.halo.material.opacity = 0.22 + g.pulse * 0.25;
     // tail
     g.histT += dt;
@@ -144,124 +139,66 @@ const Guide = {
     return null;
   },
 
+  /* a lower-third name card, the way film does introductions */
+  lower(name, sub) {
+    let el = document.getElementById("lower3"); if (!el) { el = document.createElement("div"); el.id = "lower3"; document.getElementById("ui").appendChild(el); }
+    if (!name) { el.classList.remove("on"); return; } el.innerHTML = `<b>${UI.esc(name)}</b><span>${UI.esc(sub)}</span>`; void el.offsetWidth; el.classList.add("on"); clearTimeout(Guide._l3); Guide._l3 = setTimeout(() => el.classList.remove("on"), 4600);
+  },
+
+  /* a person turning into light: burns away from the feet up, and the sparks gather at one point */
+  dissolve(F, P, to, dur, tl, at) {
+    const U1 = { uD: { value: -0.2 } }, N = 900, grp = []; const done = Guide._undissolve = () => { if (grp[0]) { F.group.remove(grp[0]); grp[0].geometry.dispose(); grp[1].dispose(); grp.length = 0; } };
+    tl.call(() => {
+      P.model.traverse((m) => {
+        if (!m.isMesh) return; const k = m.material = m.material.clone(); k.customProgramCacheKey = () => "dissolve" + m.material.type; k.transparent = false;
+        k.onBeforeCompile = (sh) => {
+          sh.uniforms.uD = U1.uD; sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vDw;").replace("#include <project_vertex>", "#include <project_vertex>\nvDw = (modelMatrix * vec4(transformed, 1.)).xyz;");
+          sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uD; varying vec3 vDw; float dh(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);} float dn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(dh(i),dh(i+vec3(1,0,0)),f.x),mix(dh(i+vec3(0,1,0)),dh(i+vec3(1,1,0)),f.x),f.y),mix(mix(dh(i+vec3(0,0,1)),dh(i+vec3(1,0,1)),f.x),mix(dh(i+vec3(0,1,1)),dh(i+vec3(1,1,1)),f.x),f.y),f.z);}")
+            .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\nfloat dk = vDw.y / 1.85 + (dn(vDw * 9.) * .65 + dn(vDw * 31.) * .35 - .5) * .34 - uD; if (dk < 0.) discard; totalEmissiveRadiance += vec3(.45, .85, 1.) * (smoothstep(.07, 0., dk) * 4. + smoothstep(.34, 0., dk) * .22);");
+        }; k.needsUpdate = true; m.castShadow = false;
+      });
+      // one spark for every few points on the body, exactly where the body is now
+      const src = []; P.model.updateMatrixWorld(true); P.model.traverse((m) => { if (m.isSkinnedMesh) src.push(m); }); const pos = new Float32Array(N * 3), del = new Float32Array(N), rnd = new Float32Array(N), v = new THREE.Vector3();
+      for (let q = 0; q < N; q++) { const m = src[q % src.length], n = Math.floor(Math.random() * m.geometry.attributes.position.count); m.getVertexPosition(n, v); m.localToWorld(v); v.toArray(pos, q * 3); del[q] = Math.min(1, Math.max(0, v.y / 1.85)); rnd[q] = Math.random(); }
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("del", new THREE.BufferAttribute(del, 1)); g.setAttribute("rnd", new THREE.BufferAttribute(rnd, 1));
+      const mt = new THREE.ShaderMaterial({ uniforms: { u: { value: 0 }, o: { value: to.clone() }, px: { value: Game.renderer.domElement.height / 720 } }, vertexShader: `attribute float del, rnd; uniform float u, px; uniform vec3 o; varying float a; void main(){ float k = clamp((u - del * .62 - rnd * .06) / .32, 0., 1.); float e = k * k * (3. - 2. * k); vec3 d = position - o; float s = rnd * 6.2832 + e * 7.; vec3 w = vec3(cos(s), sin(s * 1.3) * .6 + .4, sin(s)) * .34 * sin(e * 3.1416) * (.4 + rnd); vec3 p = o + d * (1. - e) + w; a = smoothstep(0., .12, k) * (1. - smoothstep(.9, 1., k)); vec4 q = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * q; gl_PointSize = (2.2 + rnd * 4.5) * px * 2.2 / -q.z; }`, fragmentShader: "varying float a; void main(){ float r = length(gl_PointCoord - .5) * 2.; float f = pow(max(0., 1. - r), 2.); gl_FragColor = vec4(vec3(.55, .88, 1.) * 5. * f * a, f * a); }", transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+      const pts = new THREE.Points(g, mt); pts.frustumCulled = false; F.group.add(pts); grp.push(pts, mt);
+    }, null, at);
+    tl.to(U1.uD, { value: 1.3, duration: dur * 0.72, ease: "sine.inOut" }, at + 0.05); const k = { u: 0 }; tl.to(k, { u: 1, duration: dur, ease: "none", onUpdate: () => { if (grp[1]) grp[1].uniforms.u.value = k.u; } }, at + 0.05); tl.call(done, null, at + dur + 0.1);
+  },
+
   /* ---------- the lobby: meet me, then I become the orb ---------- */
   meet(done) {
-    const g = Game.guide, p = Game.player, F = Game.F;
+    const g = Game.guide, p = Game.player, F = Game.F, C = CONTENT.profile;
     if (!g || g.met) { if (done) done(); return; }
-    Game.state = "cinematic"; Game.cam.mode = "cine"; UI.letterbox(true);
-    p.path = null; p.vx = p.vz = 0; p.play("idle", 0.2);
-    const me = People.make("character-male-d", {});
-    const sx = p.x, sz = p.z - 2.3;
-    // clear the set: nobody wanders through the shot, and no "YOU" tag floating about
-    const hidden = F.npcs.filter((n) => n.root.visible && Math.hypot(n.root.position.x - sx, n.root.position.z - (sz + 1.2)) < 5.5);
-    for (const n of hidden) n.root.visible = false;
-    if (p.tag) p.tag.visible = false;
-    p.ry = Math.PI; p.root.rotation.set(0, Math.PI, 0);
-    // he walks down the carpet toward you on a gentle curve, finds his mark, and turns to you
-    const ex0 = sx + 0.7, ez0 = sz - 4.2, cx0 = sx + 0.8, cz0 = sz - 1.6;
-    me.root.position.set(ex0, 0, ez0); me.root.rotation.y = Math.atan2(sx - ex0, sz - ez0);
-    me._lx = ex0; me._lz = ez0; me._lry = me.root.rotation.y;
-    F.group.add(me.root); me.play("idle", 0);
-    const nameTag = new THREE.Sprite(new THREE.SpriteMaterial({ map: Kit.canvasTex(512, 96, (c) => {
-      c.font = `800 44px ${Kit.FONT}`; c.textAlign = "center"; c.shadowColor = "rgba(0,0,0,0.7)"; c.shadowBlur = 10;
-      c.fillStyle = "#ffd98a"; c.fillText("SPARSH SINHA", 256, 54);
-      c.font = `600 22px ${Kit.FONT}`; c.fillStyle = "rgba(255,244,224,0.85)"; c.fillText("the one who built this place", 256, 84);
-    }), transparent: true, depthWrite: false }));
-    nameTag.scale.set(1.5, 0.28, 1); nameTag.position.y = People.H + 0.95; me.root.add(nameTag);
-    // shot 1: over your right shoulder, watching him arrive
-    const rig = Game.rig, mz = (p.z + sz) / 2;
-    rig.pos.set(p.x + 1.5, 2.05, p.z + 3.1); rig.look.set(sx + 0.5, 1.1, sz - 1.2);
-    let tick = 0;
-    // eyes: he looks at you; your eyes follow him in — and later, the orb
-    const eyes = { x: ex0, y: 1.5, z: ez0 };
-    let watch = me.root;
-    me.lookTarget = { x: p.x, y: 1.45, z: p.z };
-    p.lookOverride = eyes;
-    const animate = { update(dt) {
-      if (me.root.parent) { me.animate(dt); me.tickBubble(dt); }
-      tick += dt;
-      // a closed set: anyone who wanders toward the scene steps out of it until we're done
-      for (const n of F.npcs) {
-        if (!n.root.visible) continue;
-        if (Math.hypot(n.root.position.x - p.x, n.root.position.z - (sz + p.z) / 2) < 6.5) { n.root.visible = false; hidden.push(n); }
-      }
-      const w = watch.position; eyes.x = w.x; eyes.z = w.z; eyes.y = watch === me.root ? 1.5 : w.y;
-    } };
-    F.dynamic.push(animate);
-    const line = (txt, dur) => { me.say(txt, dur); UI.say("Sparsh — " + txt, dur * 1000); AudioSys.sfx("pop"); };
-    const glow = { k: 0 }, mats = [];
-    const tl = gsap.timeline();
-    Guide._meetTl = tl;
-    // the walk: ease in, ease out — the body leans into the start and settles at the stop
-    const walk = { u: 0 };
-    const bez = (u) => { const q = 1 - u; return [q * q * ex0 + 2 * q * u * cx0 + u * u * sx, q * q * ez0 + 2 * q * u * cz0 + u * u * sz]; };
-    tl.to(walk, { u: 1, duration: 2.0, ease: "sine.inOut", onUpdate: () => {
-      const [x, z] = bez(walk.u), [x2, z2] = bez(Math.min(1, walk.u + 0.03));
-      me.root.position.x = x; me.root.position.z = z;
-      if (walk.u < 0.96) {
-        let d = Math.atan2(x2 - x, z2 - z) - me.root.rotation.y;
-        while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-        me.root.rotation.y += d * 0.3;
-      }
-    } }, 0.15);
-    tl.to(me.root.rotation, { y: 0, duration: 0.55, ease: "power2.inOut" }, 2.05);     // turn to you: feet shuffle, no turntable
-    // shot 2: cut on the stop to a side-on two-shot, drifting in
-    tl.call(() => { rig.pos.set(p.x - 3.5, 1.72, mz + 0.95); rig.look.set(p.x + 0.12, 1.2, mz); }, null, 2.25);
-    tl.to(rig.pos, { x: p.x - 3.0, y: 1.64, z: mz + 0.6, duration: 7.6, ease: "sine.inOut" }, 2.25);
-    tl.call(() => { me.play("emote-yes", 0.2, true); line("Hey! I'm Sparsh — welcome to my HQ.", 2.6); }, null, 2.6);
-    tl.call(() => p.play("emote-yes", 0.25, true), null, 4.1);                              // you nod back
-    tl.call(() => { me.lookTarget = { x: sx - 1.5, y: 3.8, z: sz - 7 }; line("Everything I've built is somewhere in this building.", 2.6); }, null, 5.3);
-    tl.call(() => { me.lookTarget = { x: p.x, y: 1.45, z: p.z }; }, null, 7.0);
-    tl.call(() => { me.play("interact-right", 0.2, true); line("I'll show you around — in a slightly more portable form.", 2.4); }, null, 7.9);
-    const T0 = 10.3;
-    tl.call(() => {
-      me.model.traverse((m) => {
-        if (!m.isMesh) return;
-        m.material = m.material.clone(); m.material.emissive = new THREE.Color(0x9fe6ff); m.material.emissiveIntensity = 0;
-        mats.push(m.material);
-      });
-      nameTag.visible = false;
-      AudioSys.sfx("whoosh");
-    }, null, T0);
-    // anticipation (a crouch), stretch up into light, then collapse to a point — squash & stretch, not a spin
-    tl.to(me.root.scale, { x: 1.1, y: 0.86, z: 1.1, duration: 0.22, ease: "power2.out" }, T0);
-    tl.to(me.root.scale, { x: 0.78, y: 1.26, z: 0.78, duration: 0.24, ease: "power2.in" }, T0 + 0.22);
-    tl.to(glow, { k: 1, duration: 0.7, ease: "power2.in", onUpdate: () => { for (const m of mats) m.emissiveIntensity = glow.k * 3.4; } }, T0 + 0.05);
-    tl.to(me.pivot.rotation, { y: Math.PI * 2, duration: 0.62, ease: "power3.in" }, T0 + 0.38);
-    tl.to(me.root.position, { y: 1.55, duration: 0.6, ease: "power2.in" }, T0 + 0.4);
-    tl.to(me.root.scale, { x: 0.03, y: 0.03, z: 0.03, duration: 0.42, ease: "power3.in" }, T0 + 0.58);
-    // the lens leans in with it, then springs back on the pop
-    const cam = Game.camera, proj = () => cam.updateProjectionMatrix();
-    tl.to(cam, { fov: Game.fovFor(48), duration: 0.55, ease: "power2.in", onUpdate: proj }, T0 + 0.45);
-    tl.to(cam, { fov: Game.fovFor(54), duration: 1.0, ease: "elastic.out(1, 0.45)", onUpdate: proj }, T0 + 1.0);
-    tl.call(() => {
-      F.group.remove(me.root);
-      g.cine = true; g.root.visible = true;
-      g.root.position.set(sx, 1.6, sz); g.vel.set(0, 0, 0); g.hist.length = 0; g.pulse = 1;
-      Game.sparkle(sx, 1.6, sz, 0x9fe6ff, 26);
-      AudioSys.sfx("secret");
-      watch = g.root;
-    }, null, T0 + 1.0);
-    tl.fromTo(g.root.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 0.45, ease: "back.out(3)" }, T0 + 1.0);
-    // a little arc over to your shoulder
-    const arc = { u: 0 };
-    tl.to(arc, { u: 1, duration: 1.1, ease: "sine.inOut", onUpdate: () => {
-      const u = arc.u, ex = p.x + 0.75, ez = p.z + 0.1, mx = (sx + ex) / 2 + 1.2, mz = (sz + ez) / 2;
-      const q = 1 - u;
-      g.root.position.set(q * q * sx + 2 * q * u * mx + u * u * ex, q * q * 1.6 + 2 * q * u * 2.9 + u * u * 2.0, q * q * sz + 2 * q * u * mz + u * u * ez);
-    } }, T0 + 1.5);
-    tl.call(() => Guide.say("Start with my experience on Floor 1, or my education on Floor 2 — the two signposts take you there."), null, T0 + 2.4);
+    // I'm still getting here (slow connection): start the scene when I arrive, unless you've moved on
+    if (!People.loaded("sparsh") || !People.gltf[People.CAST.sparsh]) { const f = Game.F; People.load("sparsh").then(() => { if (Game.F === f && Game.state === "play") Guide.meet(done); }); return; }
+    Game.state = "cinematic"; Game.cam.mode = "cine"; UI.letterbox(true); p.path = null; p.vx = p.vz = 0; p.play("idle", 0.2); p.noFidget = true; p.mood = 0.3;
+    const me = People.make("sparsh", {}), sx = p.x - 0.1, sz = p.z - 1.6, rig = Game.rig, cam = Game.camera; me.noBubble = true; me.noFidget = true; me.mood = 0.35; me.idle = "idle_neutral_01"; p.idle = "idle_neutral_02"; p.idleT = 60;
+    // a closed set: anyone near the shot steps out of it until we're done
+    const hidden = []; const clear = () => { for (const n of F.npcs) if (n.root.visible && Math.hypot(n.root.position.x - sx, n.root.position.z - sz) < 6.5 && n.spec.model !== People.CAST.nova) { n.root.visible = false; hidden.push(n); } }; clear();
+    p.ry = Math.PI; p.root.rotation.set(0, Math.PI, 0); const z0 = sz - 4.9; me.place(sx + 0.35, z0, 0); F.group.add(me.root);
+    const eyes = { x: sx, y: 1.6, z: z0 }; let watch = null; me.lookTarget = { x: p.x, y: 1.63, z: p.z }; p.lookOverride = eyes;
+    const animate = { update(dt) { if (me.root.parent) { me.animate(dt); me.tickBubble(dt); } clear(); const w = watch || me.root.position; eyes.x = w.x; eyes.z = w.z; eyes.y = watch ? w.y : 1.63; } }; F.dynamic.push(animate);
+    const line = (t, d) => { me.speak(t); UI.say(t, d * 1000); }, shot = (a, b, fov) => { rig.pos.set(...a); rig.look.set(...b); cam.fov = Game.fovFor(fov); cam.updateProjectionMatrix(); }, push = (a, d, at) => tl.to(rig.pos, { x: a[0], y: a[1], z: a[2], duration: d, ease: "sine.inOut" }, at);
+    const tl = gsap.timeline(); Guide._meetTl = tl;
+    // 1 — over your shoulder: he comes down the carpet
+    shot([p.x + 0.72, 1.7, p.z + 1.75], [sx + 0.05, 1.32, sz - 1.4], 42); push([p.x + 0.62, 1.66, p.z + 1.35], 3.6, 0);
+    const w = { u: 0 }; tl.to(w, { u: 1, duration: 3.5, ease: "power1.out", onUpdate: () => { const u = w.u; me.root.position.x = sx + 0.35 * (1 - u) * (1 - u); me.root.position.z = z0 + (sz - z0) * u; } }, 0.1); tl.call(() => { me.play("wave", 0.35, true); me.mood = 0.75; }, null, 2.2);
+    // 2 — close on him
+    tl.call(() => { shot([p.x + 0.42, 1.62, sz + 1.32], [sx + 0.02, 1.55, sz], 33); Guide.lower(C.name, `${C.role} · ${C.company}`); }, null, 3.7); push([p.x + 0.34, 1.62, sz + 1.12], 3.6, 3.7); tl.call(() => line("Hi, I'm Sparsh. Welcome to my HQ.", 2.8), null, 4.0);
+    // 3 — your reaction
+    tl.call(() => { shot([sx - 0.5, 1.66, sz - 0.62], [p.x + 0.04, 1.54, p.z], 36); p.play("emote-yes", 0.3, true); p.mood = 0.7; }, null, 7.0); push([sx - 0.42, 1.65, sz - 0.5], 2.2, 7.0); tl.call(() => { me.play("talk", 0.4); line("Everything I've built is somewhere in this building.", 2.9); }, null, 7.35);
+    // 4 — side on, wider: he opens it up to you
+    tl.call(() => { shot([sx - 2.2, 1.5, sz + 1.55], [sx + 0.12, 1.28, sz + 0.35], 38); me.play("welcome", 0.4, true); }, null, 9.2); push([sx - 1.95, 1.48, sz + 1.4], 5.4, 9.2); tl.call(() => line("I'll come along with you — in a slightly more portable form.", 3.0), null, 10.4); tl.call(() => { me.play("idle", 0.5); me.mood = 0.9; }, null, 12.6);
+    // 5 — and becomes light
+    const T0 = 13.3, orb = new THREE.Vector3(sx, 1.5, sz + 0.12); tl.call(() => { AudioSys.sfx("whoosh"); me.mood = 0.6; }, null, T0); Guide.dissolve(F, me, orb, 2.3, tl, T0);
+    tl.call(() => { g.cine = true; g.away = false; g.root.visible = true; g.root.position.copy(orb); g.vel.set(0, 0, 0); g.hist.length = 0; watch = g.root.position; }, null, T0 + 0.7); tl.fromTo(g.root.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 1.7, ease: "power2.in" }, T0 + 0.7); tl.call(() => { F.group.remove(me.root); g.pulse = 1; AudioSys.sfx("secret"); }, null, T0 + 2.35);
+    // 6 — over to your shoulder
+    const arc = { u: 0 }; tl.to(arc, { u: 1, duration: 1.3, ease: "sine.inOut", onUpdate: () => { const u = arc.u, q = 1 - u, ex = p.x + 0.62, ez = p.z - 0.25, mx = sx + 1.0, mz = (sz + ez) / 2; g.root.position.set(q * q * orb.x + 2 * q * u * mx + u * u * ex, q * q * orb.y + 2 * q * u * 2.05 + u * u * 1.78, q * q * orb.z + 2 * q * u * mz + u * u * ez); } }, T0 + 2.7); tl.call(() => Guide.say("Start with my experience on Floor 1, or my education on Floor 2 — the two signposts take you there."), null, T0 + 3.4);
     const finish = () => {
-      if (Guide._met) return;
-      Guide._met = true;
-      document.removeEventListener("pointerdown", skip, true); window.removeEventListener("keydown", skipKey, true);
-      if (F.group.children.includes(me.root)) F.group.remove(me.root);
-      { const i = F.dynamic.indexOf(animate); if (i >= 0) F.dynamic.splice(i, 1); }
-      g.cine = false; g.met = true; g.root.scale.setScalar(1); g.root.visible = true;
-      p.lookOverride = null;
-      Game.camera.fov = Game.fovFor(54); Game.camera.updateProjectionMatrix();
-      for (const n of hidden) n.root.visible = true;
-      if (p.tag) p.tag.visible = true;
+      if (Guide._met) return; Guide._met = true; if (Guide._undissolve) Guide._undissolve(); document.removeEventListener("pointerdown", skip, true); window.removeEventListener("keydown", skipKey, true); if (me.root.parent) F.group.remove(me.root); { const k = F.dynamic.indexOf(animate); if (k >= 0) F.dynamic.splice(k, 1); }
+      g.cine = false; g.met = true; g.away = false; g.root.scale.setScalar(1); g.root.visible = true; p.lookOverride = null; p.noFidget = false; p.mood = 0.15; p.idleT = 8; if (!p.layerOnce) p.play("idle", 0.3); cam.fov = Game.fovFor(54); cam.updateProjectionMatrix(); for (const n of hidden) n.root.visible = true; Guide.lower(null);
       const end = Game.followPose();
       gsap.to(rig.pos, { x: end.pos.x, y: end.pos.y, z: end.pos.z, duration: 1.0, ease: "power2.inOut" });
       gsap.to(rig.look, { x: end.look.x, y: end.look.y, z: end.look.z, duration: 1.0, ease: "power2.inOut", onComplete: () => {
@@ -270,15 +207,16 @@ const Guide = {
         if (done) done();
       } });
     };
-    tl.call(finish, null, T0 + 3.5);
+    tl.call(finish, null, T0 + 4.2);
     // impatient visitors can skip (click / Esc / Space / Enter)
     const skip = () => {
       if (Guide._met || Guide.noSkip || tl.time() < 1.2) return;
       Guide._skipped = true; tl.kill();
-      if (!g.cine) { g.root.position.set(p.x + 0.75, 2.0, p.z + 0.1); }
+      g.root.position.set(p.x + 0.62, 1.78, p.z - 0.25);
       Guide.say("Start with my experience on Floor 1, or my education on Floor 2 — the two signposts take you there.");
       finish();
     };
+    if (Game.calm) tl.call(skip, null, 6.9);          // reduced motion: hello, then straight to it
     const skipKey = (e) => { if (["Escape", " ", "Enter"].includes(e.key)) skip(); };
     document.addEventListener("pointerdown", skip, true); window.addEventListener("keydown", skipKey, true);
   },

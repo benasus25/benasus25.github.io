@@ -80,7 +80,7 @@ Floors.fe = function (F) {
     sides: { n: "wall", s: "wall", e: "wall", w: "wall" },
     theme: { wood: 0x5a3c24, carpet: 0x6a1420, metal: 0xd9a441 },
     mood: {
-      exposure: 0.8, hemi: [0xffe2b8, 0x2a1a10, 0.55], key: [0xffd8a0, 1.0, [0.4, 1, 0.3]], fill: [0x8090c0, 0.25],
+      exposure: 1.25, phone: 1.5, gi: 1.9, hemi: [0xffe2b8, 0x3a2616, 1.1], key: [0xffd8a0, 1.0, [0.4, 1, 0.3]], fill: [0x8090c0, 0.25],
       env: 0.4, fog: [0x140e0a, 40, 140], bloom: [0.32, 0.55, 1.0], ao: 1.0,
       grade: { tint: [1.04, 1.0, 0.94], shadow: [0.06, 0.03, 0.02], high: [0.25, 0.16, 0.04], vig: 0.4, sat: 1.08 },
     },
@@ -295,9 +295,9 @@ Floors.fe = function (F) {
 
   // ---- atmosphere ----
   for (const [x, z, ry] of [[-15.85, -8, HP], [-15.85, 8.5, HP], [-0.5, -11.85, 0], [6.5, 11.85, Math.PI], [-6.5, 11.85, Math.PI]]) Kit.torch(F, x, z, ry, { light: false });
-  F.npcSpecs.push({ model: "character-female-c", x: -8.0, z: -4.95, ry: 0, behavior: "idle", hold: "files", quotes: "student" });
-  F.npcSpecs.push({ model: "character-male-e", x: -4.6, z: 4.95, ry: Math.PI, behavior: "idle", hold: "files", quotes: "student" });
-  F.npcSpecs.push({ model: "character-female-a", x: 4, z: -6.5, behavior: "route", speed: 0.9, quotes: "student", waypoints: [[4, -6.5, 2], [10.5, -7.5, 3], [10.5, 6.5, 2], [2, 7, 2]] });
+  F.npcSpecs.push({ model: "student2", x: -8.0, z: -4.95, ry: 0, behavior: "idle", hold: "files", quotes: "student" });
+  F.npcSpecs.push({ model: "student", x: -4.6, z: 4.95, ry: Math.PI, behavior: "idle", hold: "files", quotes: "student" });
+  F.npcSpecs.push({ model: "dev3", x: 4, z: -6.5, behavior: "route", speed: 0.9, quotes: "student", waypoints: [[4, -6.5, 2], [10.5, -7.5, 3], [10.5, 6.5, 2], [2, 7, 2]] });
 };
 
 /* ============================================================

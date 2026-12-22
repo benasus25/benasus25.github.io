@@ -32,10 +32,6 @@ const UI = {
       <div id="panel" class="hidden"></div>
       <div id="bookview" class="hidden"></div>
       <div id="modal-wrap" class="hidden"><div id="modal"></div></div>
-      <div id="lift-ov" class="hidden">
-        <div class="lift-door l"></div><div class="lift-door r"></div>
-        <div id="lift-disp"><span id="lift-f"></span><span id="lift-n"></span></div>
-      </div>
       <div id="died" class="hidden"><div id="died-t">YOU DIED</div><div id="died-s"></div></div>
       <div id="caps" class="hidden"></div>
       <div id="cine" class="hidden"></div>
@@ -43,7 +39,7 @@ const UI = {
       <div id="joy" class="hidden"><i></i></div>
       <button id="act" class="hidden"><b>◆</b><span></span></button>
     `;
-    for (const id of ["hud-floor", "intro", "intro-name", "intro-theme", "nowplaying", "tryhint", "tutorial", "tip", "lb-top", "lb-bot", "titlecard", "tc-big", "tc-small", "prompt", "subtitle", "panel", "bookview", "modal-wrap", "modal", "lift-ov", "lift-f", "lift-n", "died", "died-s", "caps", "cine", "chat"])
+    for (const id of ["hud-floor", "intro", "intro-name", "intro-theme", "nowplaying", "tryhint", "tutorial", "tip", "lb-top", "lb-bot", "titlecard", "tc-big", "tc-small", "prompt", "subtitle", "panel", "bookview", "modal-wrap", "modal", "died", "died-s", "caps", "cine", "chat"])
       UI.els[id] = document.getElementById(id);
     document.getElementById("b-lift").onclick = () => UI.openElevator();
     document.getElementById("b-chat").onclick = () => { if (Game.state === "play" && !document.body.classList.contains("cinema")) ChatBot.toggle(); };
@@ -268,25 +264,6 @@ const UI = {
     }
     rows += `<div class="lift-row ${Game.floorIndex === "P" ? "cur" : ""}" onclick="UI.closeModal();Game.changeFloor('P')"><b>G</b><span>The Plaza</span><i>street level · rain</i></div>`;
     UI.openModal(`<button class="x" onclick="UI.closeModal()">✕</button><h2>Sparsh HQ</h2><div class="lift-list">${rows}</div>`);
-  },
-
-  elevatorRide(idx, cb) {
-    const ov = UI.els["lift-ov"];
-    ov.classList.remove("hidden");
-    AudioSys.sfx("doors");
-    ov.classList.add("closing");
-    setTimeout(() => {
-      const meta = idx === "P" ? { name: "The Plaza" } : CONTENT.floors[idx];
-      UI.els["lift-f"].textContent = idx === "P" ? "G" : "F" + idx;
-      UI.els["lift-n"].textContent = meta.name;
-      cb();
-      AudioSys.sfx("chime");
-      setTimeout(() => {
-        ov.classList.remove("closing");
-        AudioSys.sfx("doors");
-        setTimeout(() => ov.classList.add("hidden"), 750);
-      }, 950);
-    }, 800);
   },
 
   /* ---------- guest book & endings ---------- */

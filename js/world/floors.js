@@ -83,7 +83,7 @@ function ws(F, x, z, ry, o = {}) {
     const [cx, cz] = local(0, 0.72);
     P(F, "chairDesk", cx, cz, ry + Math.PI + (o.chairTurn || 0), { collide: false, s: 1.05 });
     Kit.collide(F, cx, cz, 0.6, 0.6, 0, { aoK: 0.4 });
-    if (o.npc) F.npcSpecs.push(Object.assign({ x: cx, z: cz - (0) , ry: ry + Math.PI, behavior: "type", seatY: SEAT_Y }, o.npc === true ? {} : o.npc));
+    if (o.npc) F.npcSpecs.push(Object.assign({ x: cx, z: cz - (0) , ry: ry + Math.PI, behavior: "type", seat: SEAT_Y }, o.npc === true ? {} : o.npc));
   }
   return g;
 }
@@ -145,36 +145,30 @@ const Floors = {
       env: 0.4, fog: [0x10141f, 40, 190], bloom: [0.4, 0.55, 1.0], ao: 0.8,
       grade: { tint: [0.97, 1.0, 1.06], shadow: [0.05, 0.1, 0.25], high: [0.3, 0.18, 0.05], vig: 0.42, sat: 1.1 },
     };
-    const wet = Look.mat("concrete", 0x2a2d33, { tile: 3, rough: 0.16, metal: 0.25, env: 1.4 });
-    Kit.floorPlane(F, 0, 0, 60, 60, Look.mat("concrete", 0x1d1f24, { tile: 4, rough: 0.12, metal: 0.3, env: 1.2 }), -0.02);
-    Kit.floorPlane(F, 0, -2, 30, 19, Look.mat("tiles", 0x5a5c62, { n: 4, tile: 2.4, rough: 0.2, metal: 0.15, env: 1.4 }));
-    // street
-    Kit.floorPlane(F, 0, 16.5, 80, 7, Look.mat("concrete", 0x141519, { tile: 5, rough: 0.1, metal: 0.35, env: 1.5 }), 0.005);
-    for (let i = -8; i <= 8; i++) Kit.B(F.group, 2.2, 0.01, 0.14, Kit.M(0xe8e2c8, { rough: 0.4 }), i * 4.4, 0.012, 16.5, { r: 0.002, cast: false });
-    Kit.B(F.group, 80, 0.16, 0.3, Kit.M(0x6a6c72, { rough: 0.6 }), 0, 0.08, 12.95, { r: 0.03, cast: false });
-    // puddles
-    for (const [px, pz, r] of [[-5, 4, 1.1], [6, 6.5, 0.8], [-8, -3, 0.9], [3, 10.5, 1.3], [9, 0, 0.7]]) {
-      const pd = new THREE.Mesh(new THREE.CircleGeometry(r, 28), Kit.M(0x3a4458, { rough: 0.03, metal: 1.0, env: 1.6, opacity: 0.55 }));
-      pd.rotation.x = -Math.PI / 2; pd.scale.set(1.4, 1, 1); pd.position.set(px, 0.012, pz); pd.receiveShadow = true;
-      F.group.add(pd);
-    }
+    // the square: rain-soaked slabs with pools of light in them, dissolving into the photographed city
+    const slab = Look.wet(Look.pbr("slab", 0x6c6a66)), setts = Look.wet(Look.pbr("cobble", 0x6a675f), 0.7);
+    Kit.floorPlane(F, 0, 0, 44, 40, slab, -0.012); Kit.floorPlane(F, 0, 15.6, 44, 3.4, setts, -0.004); for (const sx of [-1, 1]) Kit.floorPlane(F, sx * 5.2, 1.6, 0.9, 22.6, setts, -0.004);
+    { const R = 70, geo = new THREE.RingGeometry(16, R, 72, 6), al = Kit.canvasTex(512, 512, (c, w, h) => { const g = c.createRadialGradient(w / 2, h / 2, w * 0.13, w / 2, h / 2, w * 0.5); g.addColorStop(0, "#fff"); g.addColorStop(0.25, "#ddd"); g.addColorStop(1, "#000"); c.fillStyle = g; c.fillRect(0, 0, w, h); }), far = Look.wet(Look.pbr("slab", 0x6c6a66)); far.map = far.map.clone(); far.map.repeat.set(R * 2 / 3, R * 2 / 3); far.normalMap = null; far.roughnessMap = null; far.roughness = 0.5; far.alphaMap = al; far.transparent = true; const m = new THREE.Mesh(geo, far); m.rotation.x = -Math.PI / 2; m.position.y = -0.03; F.group.add(m); }
     // red carpet
     Kit.rug(F, 0, 1.5, 2.6, 21, 0, { kind: "border", colors: [0x4a0f1a, 0xd9a441, 0x2a070e] });
     Kit.stanchions(F, -1.8, -6, -1.8, 6, 5); Kit.stanchions(F, 1.8, -6, 1.8, 6, 5);
 
     /* ---- the tower ---- */
     const facadeM = Kit.M(0x1a1d24, { rough: 0.35, metal: 0.5, env: 1.2 });
-    const winTex = Kit.canvasTex(512, 1024, (c, w, h) => {
-      c.fillStyle = "#0a0d14"; c.fillRect(0, 0, w, h);
-      const R = Look.rng(9);
-      for (let y = 0; y < 40; y++) for (let x = 0; x < 16; x++) {
-        const lit = R() < 0.42;
-        c.fillStyle = lit ? (R() < 0.85 ? `rgba(255,${200 + R() * 40 | 0},${140 + R() * 50 | 0},1)` : "rgba(160,210,255,1)") : "rgba(30,40,60,1)";
-        c.fillRect(x * 32 + 3, y * 25.6 + 3, 26, 19);
-      }
+    // the facade: every window is a room — ceiling light, blinds, someone still working — behind dark glass
+    const cols = 13, rowsN = 20, winTex = Kit.canvasTex(1560, 2400, (c, w, h) => {
+      c.fillStyle = "#020305"; c.fillRect(0, 0, w, h); const R = Look.rng(9), cw = w / cols, ch = h / rowsN;
+      for (let y = 0; y < rowsN; y++) { const late = R(); for (let x = 0; x < cols; x++) {
+        const X = x * cw + 6, Y = y * ch + 12, W = cw - 12, H = ch - 26, r = R(), on = r < 0.16 + late * 0.3; c.save(); c.beginPath(); c.rect(X, Y, W, H); c.clip();
+        if (!on) { const g = c.createLinearGradient(X, Y, X + W, Y + H); g.addColorStop(0, "#070b14"); g.addColorStop(1, "#0b1120"); c.fillStyle = g; c.fillRect(X, Y, W, H); }
+        else {
+          const cool = R() < 0.22, a = 0.35 + R() * 0.5, base = cool ? [190, 215, 255] : [255, 196 + R() * 26, 128 + R() * 40], q = (k) => `rgb(${base.map((v) => Math.round(v * k * a)).join(",")})`, g = c.createLinearGradient(0, Y, 0, Y + H); g.addColorStop(0, q(1)); g.addColorStop(0.35, q(0.62)); g.addColorStop(1, q(0.26)); c.fillStyle = g; c.fillRect(X, Y, W, H); c.fillStyle = q(1.5); for (let k = 0; k < 2; k++) c.fillRect(X + W * (0.14 + k * 0.45), Y + 5, W * 0.28, 5);
+          c.fillStyle = "rgba(10,8,8,.72)"; c.fillRect(X, Y + H * 0.76, W, H * 0.05); if (R() < 0.5) c.fillRect(X + W * R() * 0.6, Y + H * 0.56, W * 0.22, H * 0.21); if (R() < 0.3) { const px = X + W * (0.2 + R() * 0.55); c.beginPath(); c.arc(px, Y + H * 0.42, 7, 0, 7); c.fill(); c.beginPath(); c.roundRect(px - 13, Y + H * 0.48, 26, H * 0.4, 8); c.fill(); }
+          if (R() < 0.35) { c.fillStyle = "rgba(20,16,14,.6)"; const b = H * (0.2 + R() * 0.5); for (let k = 0; k < b; k += 7) c.fillRect(X, Y + k, W, 4.4); }
+        } c.restore(); c.fillStyle = "#010204"; c.fillRect(x * cw + cw / 2 - 1.5, Y, 3, H); } }
     });
-    winTex.wrapS = winTex.wrapT = THREE.RepeatWrapping; winTex.repeat.set(2, 3);
-    const towerMat = new THREE.MeshStandardMaterial({ color: 0x141820, roughness: 0.2, metalness: 0.6, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.55 });
+    winTex.wrapS = winTex.wrapT = THREE.RepeatWrapping; winTex.repeat.set(1, 1); winTex.anisotropy = 8;
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.12, metalness: 0.7, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 1.15, envMapIntensity: 1.4 });
     const tower = new THREE.Mesh(new THREE.BoxGeometry(26, 70, 14), towerMat);
     tower.position.set(0, 5.2 + 35, -19); F.group.add(tower);
     for (let i = 0; i < 16; i++) Kit.B(F.group, 0.35, 70, 0.4, facadeM, -13 + i * (26 / 15), 5.2 + 35, -11.9, { r: 0.04, cast: false });
@@ -182,14 +176,8 @@ const Floors = {
     Kit.B(F.group, 30, 0.6, 1.4, facadeM, 0, 5.0, -11.8, { r: 0.1 });
     Kit.B(F.group, 30, 0.08, 0.2, Kit.G(0xffc36a, 1.8), 0, 4.66, -11.1, { r: 0.02, cast: false });
     // lobby glass with warm interior glow behind it
-    const glow = Kit.canvasTex(1024, 256, (c, w, h) => {
-      const g = c.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, "#3a2414"); g.addColorStop(0.5, "#b07038"); g.addColorStop(1, "#5a3418");
-      c.fillStyle = g; c.fillRect(0, 0, w, h);
-      for (let i = 0; i < 12; i++) { c.fillStyle = "rgba(20,10,4,0.55)"; c.fillRect(40 + i * 82, 60, 20, 196); }
-      c.fillStyle = "rgba(255,210,140,0.9)"; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(120 + i * 200, 40, 18, 0, Math.PI * 2); c.fill(); }
-    });
-    const inner = new THREE.Mesh(new THREE.PlaneGeometry(28, 4.6), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(1.1, 1.1, 1.1) }));
+    const front = new THREE.TextureLoader().load("assets/tex/lobby_front.webp?v=2"); front.colorSpace = THREE.SRGBColorSpace; front.anisotropy = 8;      // a photograph of the real lobby, taken from out here
+    const inner = new THREE.Mesh(new THREE.PlaneGeometry(28, 4.6), new THREE.MeshBasicMaterial({ map: front, color: new THREE.Color(1.5, 1.45, 1.4) }));
     inner.position.set(0, 2.3, -13.2); F.group.add(inner);
     Kit.curtainWall(F, -14, -11.4, -2.3, -11.4, { h: 4.6 });
     Kit.curtainWall(F, 2.3, -11.4, 14, -11.4, { h: 4.6 });
@@ -216,24 +204,13 @@ const Floors = {
     Kit.light(F, 0, 7.5, -9.5, 0xff6b57, 3, 14);
 
     /* ---- street life ---- */
-    for (const sx of [-11, -5.5, 5.5, 11]) {
-      const g = Kit.grp(F, sx, 11.8, 0);
-      Kit.C(g, 0.07, 0.1, 5.2, Kit.M(0x1b1e24, { metal: 0.6, rough: 0.4 }), 0, 2.6, 0, { seg: 10 });
-      Kit.B(g, 1.1, 0.08, 0.1, Kit.M(0x1b1e24, { metal: 0.6, rough: 0.4 }), -0.45, 5.15, 0, { r: 0.02 });
-      Kit.B(g, 0.5, 0.12, 0.3, Kit.M(0x1b1e24), -0.9, 5.05, 0, { r: 0.04 });
-      Kit.B(g, 0.44, 0.03, 0.24, Kit.G(0xfff0d0, 3), -0.9, 4.98, 0, { r: 0.01, cast: false });
-      Kit.light(F, sx - 0.9, 4.6, 11.8, 0xffe2b0, 3.2, 12);
-      Kit.collide(F, sx, 11.8, 0.3, 0.3);
+    for (const [sx, sz] of [[-11, 11.4], [-5.6, 11.4], [5.6, 11.4], [11, 11.4], [-12.5, -2], [12.5, -2]]) {
+      Furn.put(F, "street_lamp_01", sx, sz, Math.PI / 2, { s: 1.12, pad: 0.6, then: (c) => c.traverse((m) => { if (m.isMesh && /bulb|glass/i.test(m.material.name)) { m.material = m.material.clone(); m.material.emissive = new THREE.Color(0xffc890); m.material.emissiveIntensity = /bulb/i.test(m.material.name) ? 8 : 0.7; m.castShadow = false; } }) });
+      Kit.light(F, sx, 3.9, sz, 0xffc890, 3.0, 11);
     }
     for (const [tx, tz] of [[-9, -6], [9, -6], [-9, 3], [9, 3], [-13, 9], [13, 9]]) Kit.tree(F, tx, tz, { s: 1 });
     for (const [bx, bz, br] of [[-6.5, -1, Math.PI / 2], [6.5, -1, -Math.PI / 2], [-6.5, 6, Math.PI / 2], [6.5, 6, -Math.PI / 2]]) P(F, "benchCushion", bx, bz, br, { s: 1.9, tint: { wood: 0x6a4a30, carpet: 0x7a2a2a } });
     for (const px of [-3, 3]) Kit.plant(F, px, -10.4, { kind: "palm", s: 1.3, pot: "black", interact: false });
-    // across the street
-    const across = ["building-a", "building-c", "building-e", "building-g", "building-b", "building-d", "building-h", "building-f"];
-    across.forEach((n, i) => {
-      const b = Assets.building(F.group, n, -36 + i * 10.5, 36, Math.PI, 10.5);
-      if (b) b.traverse((m) => { if (m.isMesh && !m.material._night) { m.material = m.material.clone(); m.material._night = true; m.material.color.multiplyScalar(0.55); m.material.emissive = new THREE.Color(0xffd9a0); m.material.emissiveMap = m.material.map; m.material.emissiveIntensity = 0.12; } });
-    });
     // vertical blade sign down the tower corner (Continental-hotel style) + roof beacon
     const blade = Kit.grp(F, 11.2, -11.9, 0, 6.5);
     Kit.B(blade, 1.7, 15.5, 0.4, Kit.M(0x14161c, { rough: 0.3, metal: 0.6 }), 0, 7.75, 0, { r: 0.08 });
@@ -248,16 +225,12 @@ const Floors = {
     const beacon = Kit.S(F.group, 0.4, Kit.G(0xff3030, 4), 0, 75.8, -19);
     Kit.C(F.group, 0.12, 0.12, 5, Kit.M(0x2a2e36, { metal: 0.6 }), 0, 73, -19, { seg: 8 });
     F.dynamic.push({ update(dt, t) { beacon.visible = Math.sin(t * 3) > 0.2; } });
-    Kit.floorPlane(F, 0, 26, 90, 12, Look.mat("tiles", 0x4a4c52, { n: 4, tile: 2.4, rough: 0.2, metal: 0.15, env: 1.3 }), 0.004);
-    for (const tx of [-24, -12, 0, 12, 24]) Kit.tree(F, tx + 5, 24, { s: 1.1 });
-    P(F, "benchCushion", -12, 14.6, Math.PI, { s: 1.9 });
-    const para = Assets.building(F.group, "detail-parasol-a", -8, 27, 0, 6);
 
     /* ---- people ---- */
-    F.npcSpecs.push({ model: "character-male-f", x: 2.7, z: -8.6, ry: Math.PI * 0.85, behavior: "idle", quotes: "concierge", greeting: "Good evening. They're expecting you." });
-    F.npcSpecs.push({ model: "character-female-c", x: -8, z: 8, behavior: "route", hold: "phone", speed: 1.0, waypoints: [[-8, 8, 2], [-12, 1, 1], [-6, -4, 3], [-11, 4, 1]] });
-    F.npcSpecs.push({ model: "character-male-b", x: 7.5, z: 9.8, ry: -1.2, behavior: "chat" });
-    F.npcSpecs.push({ model: "character-female-a", x: 6.6, z: 9.2, ry: 2.0, behavior: "chat", quotes: "dev" });
+    F.npcSpecs.push({ model: "guard", x: 2.7, z: -8.6, ry: Math.PI * 0.85, behavior: "idle", quotes: "concierge", greeting: "Good evening. They're expecting you." });
+    F.npcSpecs.push({ model: "lead", x: -8, z: 8, behavior: "route", hold: "phone", speed: 1.0, waypoints: [[-8, 8, 2], [-12, 1, 1], [-6, -4, 3], [-11, 4, 1]] });
+    F.npcSpecs.push({ model: "dev1", x: 7.5, z: 9.8, ry: -1.2, behavior: "chat" });
+    F.npcSpecs.push({ model: "student2", x: 6.6, z: 9.2, ry: 2.0, behavior: "chat", quotes: "dev" });
 
     // entering the building
     let entered = false;
@@ -280,17 +253,17 @@ const Floors = {
   f0(F) {
     shell(F, {
       h: 4.2, elevation: 0.2,
-      floor: Look.mat("marble", 0x4a3a2e, { v: "rgba(236,200,140,A)", tile: 3.2, rough: 0.14, env: 1.1 }),
+      floor: Look.pbr("marbleW", 0xa8967e, { rough: 0.1, bump: 0.35 }),
       wall: Look.mat("damask", 0x3a2418, { c2: "rgba(214,160,80,0.22)", tile: 1.1, rough: 0.8 }),
       skirt: Kit.M(0x1a120c, { rough: 0.35 }),
-      ceil: Kit.M(0x2a1c14, { rough: 0.9 }),
+      ceil: Kit.M(0x8a7660, { rough: 0.95 }),
       sides: { n: "wall", s: "none", e: "glass", w: "wall" },
       elevZ: -6, panels: false, tint: 0xffd9a0,
       theme: { wood: 0x3a2416, carpet: 0x6a1c28, metal: 0xd9a441 },
       mood: {
-        exposure: 1.05, hemi: [0xffe0c0, 0x2a160c, 0.55], key: [0xffc890, 1.6, [0.35, 1, 0.55]], fill: [0x8ea8ff, 0.3],
+        exposure: 1.25, gi: 1.3, hemi: [0xffe6cc, 0x4a3424, 0.9], key: [0xffd2a4, 2.0, [0.35, 1, 0.55]], fill: [0x8ea8ff, 0.3],
         env: 0.5, fog: [0x140c08, 40, 160], bloom: [0.35, 0.5, 1.0], ao: 1.0,
-        grade: { tint: [1.05, 1.0, 0.93], shadow: [0.12, 0.04, 0.12], high: [0.35, 0.2, 0.02], vig: 0.4, sat: 1.12 },
+        grade: { tint: [1.05, 1.0, 0.93], shadow: [0.05, 0.04, 0.07], high: [0.2, 0.13, 0.04], vig: 0.28, sat: 1.02 },
       },
     });
     // entrance: glass with sliding doors on the south wall
@@ -310,7 +283,7 @@ const Floors = {
 
     P(F, "lampRoundTable", -1.9, -4.7, 0, { y: 1.1, collide: false, s: 0.9 });
     Kit.light(F, -1.9, 1.9, -4.7, 0xffd9a0, 0.6, 4);
-    F.npcSpecs.push({ model: "character-female-e", x: 0.2, z: -5.4, ry: 0, behavior: "idle", quotes: "concierge", greeting: "Welcome to Sparsh HQ. I'm NOVA." });
+    F.npcSpecs.push({ model: "nova", x: 0.2, z: -5.4, ry: 0, behavior: "idle", quotes: "concierge", greeting: "Welcome to Sparsh HQ. I'm NOVA." });
     Kit.hot(F, { x: 0, z: -2.2, y: 2.1, r: 2.1, label: "Talk to NOVA", fn: () => ChatBot.open(true) });
     // guest book on a lectern
     const gb = Kit.grp(F, 3.8, -2.2, -0.4);
@@ -356,7 +329,7 @@ const Floors = {
     Kit.light(F, -12.6, 1.6, 8.4, 0xffd09a, 0.7, 5);
     P(F, "bookcaseOpenLow", -7.2, 9.55, Math.PI, { tint: { wood: 0x2a1a10 } });
     Kit.plant(F, -13.2, 9.2, { kind: "monstera", s: 1.1, pot: "black" });
-    F.npcSpecs.push({ model: "character-male-b", x: -10.1, z: 7.25, ry: Math.PI, behavior: "sit", seatY: SEAT_Y, quotes: "dev" });
+    F.npcSpecs.push({ model: "dev2", x: -9.35, z: 7.04, ry: Math.PI, behavior: "sit", seat: SEAT_Y, quotes: "dev" });
     sitSpot(F, -9.0, 2.85, 0, "Sink into the lounge");
 
     /* ---- the café (north-east), behind a glass screen ---- */
@@ -372,8 +345,8 @@ const Floors = {
       P(F, "chairModernCushion", tx + 0.8, tz, -Math.PI / 2, { collide: false, tint: { carpet: 0x6a1c28, metal: 0xd9a441 } });
       Kit.mug(F.group, tx + 0.15, 0.765, tz, 0xf4f1ea);
     }
-    F.npcSpecs.push({ model: "character-female-d", x: 10.2, z: -9.95, ry: 0, behavior: "coffee", hold: "cup", quotes: "barista" });
-    F.npcSpecs.push({ model: "character-male-e", x: 12.95, z: -5.0, ry: -Math.PI / 2, behavior: "sit", seatY: SEAT_Y, quotes: "dev" });
+    F.npcSpecs.push({ model: "barista", x: 10.2, z: -9.95, ry: 0, behavior: "coffee", hold: "cup", quotes: "barista" });
+    F.npcSpecs.push({ model: "exec2", x: 12.95, z: -5.0, ry: -Math.PI / 2, behavior: "sit", seat: SEAT_Y, quotes: "dev" });
     Kit.plant(F, 13.4, -3.8, { kind: "snake", s: 1.2, pot: "white" });
 
     /* ---- waiting & gallery (south-east) ---- */
@@ -383,8 +356,8 @@ const Floors = {
     for (const bx of [8.8, 11.4]) P(F, "benchCushionLow", bx, 4.4, Math.PI, { tint: { carpet: 0x6a1c28, wood: 0x2a1a10 } });
     Kit.plant(F, 13.3, 8.9, { kind: "fern", s: 1.3, pot: "black" });
     Kit.plant(F, 6.8, 8.9, { kind: "monstera", s: 1.0, pot: "brass", interact: false });
-    F.npcSpecs.push({ model: "character-female-b", x: 9.2, z: 5.6, behavior: "phone", pace: 1.1, quotes: "dev" });
-    F.npcSpecs.push({ model: "character-male-a", x: 5, z: 1, behavior: "route", hold: "files", speed: 1.0, quotes: "dev", waypoints: [[5, 1, 1], [5, 7, 2], [-4, 7.5, 1], [-4, 0.4, 3], [4, -1, 2]] });
+    F.npcSpecs.push({ model: "pm", x: 9.2, z: 5.6, behavior: "phone", pace: 1.1, quotes: "dev" });
+    F.npcSpecs.push({ model: "exec", x: 5, z: 1, behavior: "route", hold: "files", speed: 1.0, quotes: "dev", waypoints: [[5, 1, 1], [5, 7, 2], [-4, 7.5, 1], [-4, 0.4, 3], [4, -1, 2]] });
     // entrance mats + plants
     P(F, "rugDoormat", 0, 9.1, 0, { collide: false, s: 1.6 });
     for (const px of [-3.3, 3.3]) Kit.plant(F, px, 9.2, { kind: "fern", s: 1.1, pot: "brass", interact: false });
@@ -412,9 +385,9 @@ const Floors = {
     for (let i = 0; i < 4; i++) {
       const sx = -3 + i * 1.6, sy = [0.2, 0.3, 0.4, 0.5][i];
       P(F, "chairDesk", sx, 6, 0, { collide: false, s: 0.9 });
-      F.npcSpecs.push({ model: "character-male-a", x: sx, z: 6.05, ry: 0, behavior: "sit", seatY: sy });
+      F.npcSpecs.push({ model: "dev1", x: sx, z: 6.05, ry: 0, behavior: "sit", seat: sy });
       Kit.neon(F, String(sy), 0xffffff, sx, 0.1, 7, 0, { size: 0.12, plate: false });
     }
-    F.npcSpecs.push({ model: "character-female-a", x: -7.4, z: 0, ry: 0, behavior: "idle" });
+    F.npcSpecs.push({ model: "student2", x: -7.4, z: 0, ry: 0, behavior: "idle" });
   },
 };

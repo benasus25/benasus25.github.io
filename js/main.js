@@ -10,7 +10,7 @@
     try {
       if (/nowebgl/.test(location.hash)) throw new Error("forced fallback (#nowebgl)");
       Game.init(canvas);
-      if (UI.touch) Game.setQuality(0);          // phones and tablets: no AO, lighter shadows
+      Game.setQuality(Game.guessQuality());
     } catch (e) {
       // no WebGL (locked-down laptop, old browser): the building can't open, but the résumé can
       console.error(e);
@@ -50,15 +50,13 @@
     const fill = document.getElementById("sp-fill"), status = document.getElementById("sp-status");
 
     const lines = ["Furnishing the building…", "Hiring the staff…", "Watering the plants…", "Brewing the espresso…", "Polishing the marble…"];
-    Assets.loadAll((p) => {
-      fill.style.width = Math.round(p * 100) + "%";
-      status.textContent = lines[Math.min(lines.length - 1, Math.floor(p * lines.length))];
-    }).then(() => {
-      Game.buildSkyline();
+    const progress = (p) => { fill.style.width = Math.round(p * 100) + "%"; status.textContent = lines[Math.min(lines.length - 1, Math.floor(p * lines.length))]; };
+    Assets.loadAll(progress).then(async () => {
       Game.createActors();
       // pre-build the plaza and lobby behind the splash so the first walk is smooth
       Game.build("P"); Game.floorsBuilt.P.group.visible = false;
-      Game.build(0); Game.floorsBuilt[0].group.visible = false;
+      await Assets.furnish(Game.floorsBuilt.P, progress);
+      People.loadRest(); Game.build(0); Game.floorsBuilt[0].group.visible = false;      // the lobby fills in while you're on the square
       status.textContent = "The doors are open.";
       btn.disabled = false;
       btn.classList.add("ready");

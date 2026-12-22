@@ -1,0 +1,3 @@
+Avatars and motion-capture clips: Microsoft Rocketbox Avatar Library
+https://github.com/microsoft/Microsoft-Rocketbox — MIT License, Copyright (c) Microsoft Corporation.
+Converted, compressed and trimmed for the web (see SparshHQ-assets/scripts).

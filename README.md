@@ -4,13 +4,13 @@
 
 ![Sparsh HQ](assets/og.jpg)
 
-The interactive portfolio of **Sparsh Sinha**, Senior Software Engineer. It's a real-time 3D building in the browser. You arrive on a rainy plaza at night, walk through the lobby, and take the elevator through eight themed floors. Every exhibit opens a compact case study. If you're short on time, one click (**Résumé**, or `R`) gives you the whole building as a single page.
+The interactive portfolio of **Sparsh Sinha**, Senior Software Engineer. It's a real-time 3D building in the browser. You arrive on a rain-soaked square at night, meet me in the lobby, and ride a real lift through five floors. Every exhibit opens a compact case study. If you're short on time, one click (**Résumé**, or `R`) gives you the whole building as a single page.
 
-No build step and no framework. It's plain ES modules plus vendored three.js r170 and GSAP.
+No build step and no framework. It's plain ES modules plus vendored three.js r170 and GSAP. The people are motion-captured, the furniture and materials are scans, and the city outside is ray-traced.
 
 ## Run it locally
 
-The site must be served over http (ES modules and glTF loading don't work from `file://`):
+The site must be served over http (ES modules and model loading don't work from `file://`):
 
 ```bash
 python -m http.server 8447
@@ -66,18 +66,25 @@ css/style.css            UI: HUD, cards, checklist, one-page résumé, splash, c
 js/boot.js               loads three.js r170 + addons (GLTFLoader, GTAO, bloom, SkeletonUtils…)
 js/data/content.js       ALL words and numbers
 js/engine/analytics.js   GA4 / Clarity wiring, floor page-views, event helpers
-js/engine/look.js        procedural PBR textures (wood, marble, terrazzo, holograms, rain glass)
-js/engine/kit.js         construction kit: walls (with camera-collision data), glass, doors, furniture, screens, info walls
-js/engine/assets.js      Kenney glTF furniture + animated characters, NPC behaviours
-js/engine/audio.js       procedural WebAudio: ambience per floor, rain, SFX
-js/world/game.js         renderer + post (GTAO, bloom, grade), spring-arm camera, movement physics,
-                         A* click-to-walk, occluder fading, interaction picking, cinematics
-js/world/guide.js        the orb guide, the "meet Sparsh" intro, walk-up captions + narration
+js/engine/look.js        canvas-painted textures still in use (holograms, rain glass, rugs)
+js/engine/kit.js         construction kit: walls (with camera-collision data), glass, doors, screens, info walls
+js/engine/assets.js      the model loader, loading order, half-size textures on phones
+js/engine/real.js        scanned PBR materials (tinted to each room), rain-wet stone, furniture loading
+js/engine/furnish.js     every builder the floors call, answered with scanned pieces
+js/engine/shine.js       planar floor reflections, fire, cove light
+js/engine/people.js      realistic humans: gait blending, gaze, faces, props, NPC routines
+js/engine/audio.js       procedural WebAudio: ambience per floor, rain, lift, SFX
+js/data/props.js         generated: real sizes of every furniture model
+js/data/texsets.js       generated: scale and average colour of every material
+js/world/game.js         renderer + post (GTAO, bloom, grade), bounced-light probes, quality tiers, camera, movement, A*
+js/world/lift.js         the lift: shaft, doors, mirrored cab, and the ride that changes floor
+js/world/guide.js        the orb guide, the "meet Sparsh" scene, walk-up captions + narration
+js/world/centre.js       centrepieces: the globe, the capsule, the CX orb, the plasma core
 js/world/floors.js       plaza + reception, shared room helpers (shell, workstations, lounges)
 js/world/floors2.js      Projects, Penthouse
 js/world/floors3.js      set dressing (lobby totem, penthouse extras)
 js/world/floors4.js      shared type + career-panel + stack-tile helpers, penthouse arrival
-js/world/floors5.js      chapter centrepieces, the Education Great Hall, the lobby signposts
+js/world/floors5.js      the Education Great Hall, the lobby signposts
 js/world/floors7.js      the Experience enfilade, the Projects rotunda, the Great Hall colonnade
 js/ui/ui.js              prompts, elevator, books, guest book, NOVA, tutorial
 js/ui/cards.js           case-study cards, floor checklists, the one-page résumé
@@ -86,16 +93,17 @@ js/main.js               splash → intro → tutorial
 
 Under the hood:
 - **Spring-arm camera** in 4.8 m rooms: high enough to show the whole character and most of the room, never outside the building or through a wall. It dips under a lintel to follow you through a doorway, cuts to a composed frame once you're through, and when a wall is close behind you it goes over-the-shoulder instead of looking down at your head.
-- **Character animation.** Idle, walk and run are a blend tree driven by measured ground speed, with playback rate matched to the clips' stride (measured, not guessed) and walk/run kept in phase so blends don't scissor the legs. On top: gestures as layers, a procedural head-and-torso look-at (people look at whoever is talking or whatever you're reading), and a spring on the body that leans into starts, stops and turns. NPCs steer with a turn rate and ease in and out of stops; they step round to face you instead of spinning on the spot.
-- **Staging.** You meet Sparsh with a walk-in, a cut to a two-shot, gestures and a nod back, then a squash-and-stretch transformation into the orb. You step out of the lift on every floor while the camera eases back from inside the car.
-- **Performance governor.** Pixel budget per quality level, half-resolution AO and bloom, 2× MSAA, and a fixed pool of 8 point lights handed to the fixtures nearest the camera; resolution adapts live to keep ~60 fps.
+- **People.** Rocketbox avatars with motion-captured clips. Walk, jog and sprint blend by measured ground speed, in step with each other and at the stride the actor really covered, so feet stay planted. Upper and lower body blend separately (walk while on a call). Eyes lead, then head, then shoulders; faces blink, smile and shape the words being said; conversations take turns.
+- **Light.** Each finished room is photographed from its middle, twice, and lit with the result, so marble mirrors the real lobby and colour bounces. Polished and wet floors also get true planar reflections.
+- **The lift** is geometry, not an overlay: you walk in, the doors close, it moves, the doors open. The ride waits for the next floor to finish loading. A tap or `Space` fast-forwards.
+- **Quality tiers.** A first guess from the graphics chip (discrete, integrated, phone), then a governor that drops features before resolution. Textures of floors you've left are released.
 - **Circle-vs-box movement.** You slide along walls and round corners. Click-to-walk uses A* with corner cutting and stuck detection.
 - **Occluder fade.** Props that come between you and the lens turn translucent.
 - **Rendering.** GTAO, selective bloom and a filmic grade.
 
 ## Credits
 
-3D furniture, characters and city: [Kenney](https://kenney.nl) (CC0). Rendering: [three.js](https://threejs.org) (MIT). Animation: [GSAP](https://gsap.com) (free licence). Fonts: Outfit and Fraunces (Google Fonts, OFL).
+People and motion capture: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT). Furniture, materials and panoramas: [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com) (CC0). Earth imagery: NASA. Asset pipeline: [Blender](https://www.blender.org), [gltfpack](https://meshoptimizer.org/gltf/) (MIT). Rendering: [three.js](https://threejs.org) (MIT). Animation: [GSAP](https://gsap.com) (free licence). Fonts: Outfit and Fraunces (Google Fonts, OFL).
 
 The earlier isometric version is preserved in [`v1/`](v1/).
 
