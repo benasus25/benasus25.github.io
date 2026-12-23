@@ -53,6 +53,22 @@ Object.assign(Game, {
     }
     return cy;
   },
+  /* where the pivot will be `t` seconds from now, along the route if there is one */
+  routeAt(t, out) {
+    const p = Game.player; let m = Math.hypot(p.vx || 0, p.vz || 0) * t, x = p.x, z = p.z; out.copy(Game.cam.target);
+    if (p.path && p.path.length) { for (const w of p.path) { const d = Math.hypot(w.x - x, w.z - z); if (d >= m) { x += (w.x - x) / d * m; z += (w.z - z) / d * m; break; } m -= d; x = w.x; z = w.z; } } else { const k = Math.min(t, 0.9); x += (p.vx || 0) * k; z += (p.vz || 0) * k; }
+    out.x += x - p.x; out.z += z - p.z; return out;
+  },
+  /* the yaw that keeps the lens clear all the way along the next stretch of your route: through an archway it swings round
+     behind you in good time, instead of being pinned on your back by the edge of the wall */
+  routeYaw(want, pitch, dist, prev) {
+    const P = Game._rp || (Game._rp = [0, 1, 2, 3, 4].map(() => new THREE.Vector3())), T = Game.ROUTE; T.forEach((t, i) => Game.routeAt(t, P[i]));
+    const clear = (y) => { let lo = 1, sum = 0; for (let i = 0; i < T.length; i++) { const a = Game.armSolve(P[i], y, pitch, dist), k = Math.min(1, a.free / a.hd); lo = Math.min(lo, k); sum += k; } return [lo, sum / T.length]; };
+    const now = clear(want)[0]; if (now > 0.72) return null; let best = want, bs = -9;
+    for (let i = -9; i <= 9; i++) { const off = i * 0.2, [lo, av] = clear(want + off), sc = lo * 0.65 + av * 0.35 - Math.abs(off) * 0.13 - (prev == null ? 0 : Math.abs(U.wrap(want + off - prev)) * 0.05); if (sc > bs) { bs = sc; best = want + off; } }
+    return best;
+  },
+  ROUTE: [0, 0.4, 0.8, 1.25, 1.7],
   /* how far (horizontally) the arm can reach from the pivot before something solid gets in the way */
   armFree(pv, dx, dz, hd, cy) {
     const F = Game.F; if (!F) return hd;
@@ -68,6 +84,13 @@ Object.assign(Game, {
     }
     for (const w of F.camWalls) {
       const ex = w.x2 - w.x1, ez = w.z2 - w.z1, len = Math.hypot(ex, ez); if (len < 1e-4) continue;
+      // an arm running nearly along a wall: from the moment it comes within a hand of the wall's end, the rest of that wall counts
+      // as in the way. Waiting for a true crossing would mean a hit that lasts two frames, at full reach
+      const al = (dx * ex + dz * ez) / len;
+      if (!w.door && Math.abs(al) > 0.8) {
+        const nx = (al > 0 ? w.x1 : w.x2) - pv.x, nz = (al > 0 ? w.z1 : w.z2) - pv.z, te = nx * dx + nz * dz, yy = pv.y + (cy - pv.y) * (te / Math.max(0.01, hd));
+        if (te > 0.5 && te < best + M && Math.abs(nx * dz - nz * dx) < 0.36 && yy > w.y0 - 0.15 && yy < w.y1 + 0.15) best = Math.min(best, te - M);
+      }
       const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
       const ax = w.x1 - pv.x, az = w.z1 - pv.z;
       const t = (ax * ez - az * ex) / den;                // distance along the arm
@@ -82,7 +105,9 @@ Object.assign(Game, {
       if (w.door && !Game._strictDoors && Game.nearDoor(pv, w)) y0 = w.lintel - 0.1;
       if (yy < y0 - 0.15 || yy > w.y1 + 0.15) continue;
       const sin = Math.abs(den) / len;                     // grazing walls need more backing-off
-      best = Math.min(best, t - M / Math.max(0.3, sin));
+      // …but no further than the end of the wall nearest you: past that there is nothing to back away from
+      const near = Math.max(0, (dx * ex + dz * ez > 0 ? u : 1 - u) * len);
+      best = Math.min(best, t - Math.min(M / Math.max(0.3, sin), near + M));
     }
     return Math.max(0.25, Math.min(hd, best));
   },
@@ -178,6 +203,7 @@ Object.assign(Game, {
     if (!c.drag && Game.touch.lookId < 0 && Game.time - c.manualT > 1.2 && Game.time - (c.whiskT || 0) > 0.25) {
       c.whiskT = Game.time; const now = Game.armSolve(c.target, c.tYaw, c.pitch, c.dist), k = Math.min(now.free, c.soft === undefined ? 99 : c.soft + 0.4) / now.hd;
       c.whiskYaw = k < 0.68 ? Game.bestYaw(c.target, c.tYaw, c.pitch, c.dist, k < 0.4 ? 1.7 : 1.1, k < 0.4 ? 14 : 10) : null; c.whiskK = k < 0.4 ? 2.4 : 1.6;
+      if (go > 0.5 && p.path && p.path.length) { const y = Game.routeYaw(c.tYaw, c.pitch, c.dist, c.whiskR); c.whiskR = y; if (y !== null) { c.whiskYaw = y; c.whiskK = 2.2; } } else c.whiskR = null;
     }
     if (c.drag || Game.touch.lookId >= 0 || Game.time - c.manualT <= 1.2) c.whiskYaw = null;
     c.whiskV = U.damp(c.whiskV || 0, c.whiskYaw != null ? U.clamp(U.wrap(c.whiskYaw - c.tYaw) * c.whiskK, -c.whiskK * 0.75, c.whiskK * 0.75) : 0, 4, dt); c.tYaw += c.whiskV * dt;

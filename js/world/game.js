@@ -191,7 +191,7 @@ const Game = {
      two night panoramas: the wet square around the tower at street level, and — from upstairs — a ray-traced
      city under a photographed skyline (see SparshHQ-assets/scripts) */
   buildSky() {
-    const tex = (n) => { const t = new THREE.TextureLoader().load(`assets/sky/${n}.webp?v=1`); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+    const tex = (n) => { const t = Look.fill(new THREE.Texture(Look.night()), `assets/sky/${n}.webp?v=1`, n === "plaza"); t.needsUpdate = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
     Game.skies = { street: tex("plaza"), city: tex("skyline") };
     Game.sky = new THREE.Mesh(new THREE.SphereGeometry(600, 64, 40), new THREE.MeshBasicMaterial({ map: Game.skies.street, side: THREE.BackSide, fog: false, depthWrite: false }));
     Game.sky.renderOrder = -10; Game.sky.frustumCulled = false; Game.scene.add(Game.sky);

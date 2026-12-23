@@ -8,12 +8,29 @@
    ============================================================ */
 Object.assign(Look, {
   _tex: {},
-  /* a texture that never arrived: plain, matt, flat — never a black mirror */
-  blank(name) { const c = document.createElement("canvas"); c.width = c.height = 2; const x = c.getContext("2d"); x.fillStyle = /_n$/.test(name) ? "#8080ff" : /_r$/.test(name) ? "#ffb000" : "#8a8680"; x.fillRect(0, 0, 2, 2); return c; },
+  /* what a surface shows until its photograph arrives (or if it never does): its own average colour, flat, at its average gloss.
+     Without this a missing gloss map reads as zero, and the floor is a perfect mirror until the download ends */
+  blank(name) {
+    const c = document.createElement("canvas"); c.width = c.height = 2; const x = c.getContext("2d"), [, set, kind] = /^(.*)_(\w)$/.exec(name) || [0, name, "c"], s = TEXSETS[set], g = s ? Math.round(U.clamp(s[2], 0, 1) * 255) : 176;
+    x.fillStyle = kind === "n" ? "#8080ff" : kind === "r" ? `rgb(255,${g},0)` : kind === "l" || kind === "s" ? "#000" : s ? new THREE.Color(...s[1]).getStyle() : set === "earth" ? "#0b1a33" : "#8a8680"; x.fillRect(0, 0, 2, 2); return c;
+  },
+  night(css = "#0a0e18") { const c = document.createElement("canvas"); c.width = c.height = 2; const x = c.getContext("2d"); x.fillStyle = css; x.fillRect(0, 0, 2, 2); return c; },
+  /* the biggest surfaces a visitor meets first go ahead of the people and furniture that share the line */
+  FIRST: /^(slab|cobble|concrete|marbleW|marbleB|walnut)_/,
+  photo(url, first, ok) {
+    const i = new Image(); i.decoding = "async"; if (first) i.fetchPriority = "high"; i.onerror = () => console.warn("no picture:", url);
+    i.onload = () => { const go = () => { if (ok) ok(i); ok = null; }; if (i.decode) i.decode().then(go, go); else go(); setTimeout(go, 1500); };      // unpacked off the main thread; a hidden tab may never answer
+    i.src = url; return i;
+  },
+  /* load a picture into a texture, and into any copies made of it meanwhile (the size changes, so each needs fresh storage) */
+  fill(t, url, first) {
+    const all = [t], clone = t.clone; t.clone = function () { const k = clone.call(this); all.push(k); return k; };
+    Look.photo(url, first, (i) => { for (const k of all) k.dispose(); t.image = i; for (const k of all) k.needsUpdate = true; delete t.clone; }); return t;
+  },
   tex(name, srgb) {
     const k = name; if (Look._tex[k]) return Look._tex[k];
-    const t = new THREE.TextureLoader().load(`assets/tex/${name}.webp?v=1`, undefined, undefined, () => { t.image = Look.blank(name); t.needsUpdate = true; }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 6; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    return (Look._tex[k] = t);
+    const t = new THREE.Texture(Look.blank(name)); t.needsUpdate = true; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 6; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return (Look._tex[k] = Look.fill(t, `assets/tex/${name}.webp?v=1`, Look.FIRST.test(name)));
   },
   /* set: a name in TEXSETS; color: what it should average to (null = as photographed) */
   pbr(set, color = null, o = {}) {

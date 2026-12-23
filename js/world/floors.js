@@ -176,7 +176,7 @@ const Floors = {
     Kit.B(F.group, 30, 0.6, 1.4, facadeM, 0, 5.0, -11.8, { r: 0.1 });
     Kit.B(F.group, 30, 0.08, 0.2, Kit.G(0xffc36a, 1.8), 0, 4.66, -11.1, { r: 0.02, cast: false });
     // lobby glass with warm interior glow behind it
-    const front = new THREE.TextureLoader().load("assets/tex/lobby_front.webp?v=2"); front.colorSpace = THREE.SRGBColorSpace; front.anisotropy = 8;      // a photograph of the real lobby, taken from out here
+    const front = Look.fill(new THREE.Texture(Look.night("#3a2412")), "assets/tex/lobby_front.webp?v=2", true); front.needsUpdate = true; front.colorSpace = THREE.SRGBColorSpace; front.anisotropy = 8;      // a photograph of the real lobby, taken from out here
     const inner = new THREE.Mesh(new THREE.PlaneGeometry(28, 4.6), new THREE.MeshBasicMaterial({ map: front, color: new THREE.Color(1.5, 1.45, 1.4) }));
     inner.position.set(0, 2.3, -13.2); F.group.add(inner);
     Kit.curtainWall(F, -14, -11.4, -2.3, -11.4, { h: 4.6 });
