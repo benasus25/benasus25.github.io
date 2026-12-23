@@ -12,6 +12,7 @@
 const People = {
   H: 1.8,
   BASE: "assets/human/",
+  CURL: null,                       // the axis fingers bend about, in their own frame (set in make)
   SEAT: 0.47,                       // seat height the seated clips were captured on
   gltf: {}, clips: { m: {}, f: {} }, _wait: {},
 
@@ -75,8 +76,8 @@ const People = {
     return People._women || (People._women = People.loadClips("f").then(fill, (e) => { console.warn("clips:", e); fill(); }));
   },
   async loadClips(sex) {
-    const g = await Assets.gl().loadAsync(People.BASE + `anims_${sex}.glb?v=1`), lib = People.clips[sex];
-    for (const c of g.animations) {
+    const [g, x] = await Promise.all([Assets.gl().loadAsync(People.BASE + `anims_${sex}.glb?v=1`), sex === "m" ? Assets.gl().loadAsync(People.BASE + "anims_x.glb?v=1") : null]), lib = People.clips[sex];
+    for (const c of [...g.animations, ...(x ? x.animations : [])]) {
       const half = (lo) => new THREE.AnimationClip(c.name + (lo ? "|lo" : "|up"), c.duration, c.tracks.filter((t) => People.LOWER.test(t.name) === lo));
       lib[c.name] = { name: c.name, dur: c.duration, lo: half(true), up: half(false), off: 0 };
     }
@@ -170,14 +171,14 @@ const People = {
       /* idle / walk / sprint give the body back to locomotion; anything else is a gesture or pose on top */
       play(anim, fade = 0.3, once = false) {
         if (anim === "idle" || anim === "walk" || anim === "sprint") {
-          if (P.layer && !P.layerOnce) { P.layer = null; P.layerName = null; P.fade = Math.max(0.12, fade); }
+          if (P.layer && !P.layerOnce) { P.layer = null; P.layerName = null; P.fade = Math.max(0.12, fade); P.join(U.clamp(fade * 0.5, 0.08, 0.3)); }
           return null;
         }
         if (P.layerName === anim && !once) return P.layer;
         const v = People.VERBS[anim] || {}, list = anim === "talk" ? People.TALK : anim === "listen" ? People.LISTEN : v.clips || (lib[anim] ? [anim] : null);
         if (!list) return null;
         const a = act(U.pick(list)); a.t = v.trim ? v.trim[0] : once ? 0 : a.t || Math.random() * a.clip.dur;
-        P.layer = a; P.layerName = anim; P.layerOnce = once; P.carry = !!v.carry; P.fade = Math.max(0.12, fade); P._end = v.trim ? v.trim[1] : a.clip.dur;
+        a.hold = once; P.layer = a; P.layerName = anim; P.layerOnce = once; P.carry = !!v.carry; P.fade = Math.max(0.12, fade); P._end = v.trim ? v.trim[1] : a.clip.dur; P.join(U.clamp(fade * 0.5, 0.08, 0.3));
         return a;
       },
 
@@ -192,8 +193,10 @@ const People = {
         // ---- locomotion: which two gaits are we between, and one shared step phase ----
         const wt = new Map(), add = (name, w) => { if (w > 0.001) wt.set(name, (wt.get(name) || 0) + w); };
         const sm = (a, b, x) => { const t = U.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-        const go = sm(0.06, gait[0][1] * 0.6, sp); let cyc = 0;      // metres covered per full stride
-        if (go > 0) {
+        const S = P.stride && P.stride.on ? P.stride : null, at = new Map(), clipOn = S && S.pose((n, w, t) => { add(n, w); at.set(n, t); });
+        let go = sm(0.06, gait[0][1] * 0.6, S ? (S.mode === "loop" ? P.spd : 0) : sp), cyc = 0;      // metres covered per full stride
+        if (S && S.mode === "loop") sp = P.spd;
+        if (clipOn) go = 0; else if (go > 0) {
           let i = 0; while (i < gait.length - 2 && sp > gait[i + 1][1]) i++;
           const k = sm(0, 1, (sp - gait[i][1]) / (gait[i + 1][1] - gait[i][1])), A = gait[i], B = gait[i + 1];
           add(A[0], go * (1 - k)); add(B[0], go * k);
@@ -201,19 +204,20 @@ const People = {
           const was = P.phase; P.phase = (P.phase + (sp / cyc) * dt) % 1;
           if (go > 0.5 && P.onStep && (Math.floor(was * 2) !== Math.floor(P.phase * 2))) P.onStep(sp);
         }
-        add(P.idle, 1 - go);
+        if (!clipOn) add(P.idle, 1 - go);
+        if (S) { if (P.idle !== P._idle) { if (P._idle && go < 0.5 && !P.layer) P.join(0.28); P._idle = P.idle; } go = P.goK = U.damp(P.goK || 0, S.mode === "rest" || S.mode === "turn" || S.mode === "script" && !S.end ? 0 : 1, 10, dt); }
         // standing about: shift weight now and then, and do something human with your hands
         P.idleT -= dt;
         if (P.idleT <= 0) {
           P.idleT = 9 + Math.random() * 12;
-          if (!P.layer && go < 0.05 && !P.noFidget && Math.random() < 0.55) { const f = U.pick(People.FIDGET); const a = act(f); a.t = 0; P.layer = a; P.layerName = f; P.layerOnce = true; P.carry = false; P.fade = 0.5; P._end = a.clip.dur; }
+          if (!P.layer && go < 0.05 && !P.noFidget && Math.random() < 0.55) { const f = U.pick(People.FIDGET); const a = act(f); a.t = 0; a.hold = true; P.layer = a; P.layerName = f; P.layerOnce = true; P.carry = false; P.fade = 0.5; P._end = a.clip.dur; P.join(0.26); }
           else P.idle = U.pick(People.IDLE);
         }
         // ---- the layer on top (gesture, pose, seat) ----
         if (P.layer) {
           const a = P.layer; a.t += dt;
-          if (P.layerOnce && a.t >= P._end - 0.35) { P.layer = null; P.layerName = null; P.fade = 0.4; if (P.restPose) P.play(P.restPose, 0.4); }
-          else if (P.layerOnce && !P.carry && go > 0.6) { P.layer = null; P.layerName = null; P.fade = 0.2; }
+          if (P.layerOnce && a.t >= P._end - 0.35) { P.layer = null; P.layerName = null; P.fade = 0.4; P.join(0.2); if (P.restPose) P.play(P.restPose, 0.4); }
+          else if (P.layerOnce && !P.carry && go > 0.6) { P.layer = null; P.layerName = null; P.fade = 0.2; P.join(0.12); }
         }
         const seated = P.layerName === "sit" || P.layerName === "type", L = P.layer;
         const kLo = L ? (seated ? 1 : 1 - go) : 0, kUp = L ? (P.carry || seated ? 1 : 1 - go * 0.85) : 0;
@@ -221,19 +225,21 @@ const People = {
         for (const n of wt.keys()) act(n); if (L) act(L.clip.name);
         const rate = 1 - Math.exp(-dt * 3.2 / P.fade), rLoco = 1 - Math.exp(-dt * 9); let sLo = 0, sUp = 0;
         for (const [n, a] of acts) {
-          const base = wt.get(n) || 0, isL = a === L, moving = gait.some((q) => q[0] === n), r = moving && !L ? rLoco : rate;
+          const base = wt.get(n) || 0, isL = a === L, moving = gait.some((q) => q[0] === n), r = P.stride ? 1 : moving && !L ? rLoco : rate;
           a.w.lo += ((isL ? kLo : base * (1 - kLo)) - a.w.lo) * r; a.w.up += ((isL ? kUp : base * (1 - kUp)) - a.w.up) * r;
           if (a.w.lo < 0.002) a.w.lo = 0; if (a.w.up < 0.002) a.w.up = 0; sLo += a.w.lo; sUp += a.w.up;
         }
         if (sLo < 0.001) { act(P.idle).w.lo = sLo = 1; } if (sUp < 0.001) { act(P.idle).w.up = sUp = 1; }
-        for (const [n, a] of acts) {
+        for (const [n, a] of acts) { if (!at.has(n) && !gait.some((q) => q[0] === n) && a !== L && (a.w.lo || a.w.up)) a.t += dt; }      // idles and fading gestures keep running
+        const show = (ahead) => { for (const [n, a] of acts) {
           const d = a.clip.dur, moving = gait.some((q) => q[0] === n);
-          if (!moving && a !== L && (a.w.lo || a.w.up)) a.t += dt;                                    // idles and fading gestures keep running
-          const t = moving ? ((P.phase + a.clip.off) % 1) * d : P.layerOnce && a === L ? Math.min(a.t, d - 0.01) : a.t % d;
+          if (at.has(n)) a.t = at.get(n);
+          const t = moving ? ((P.phase + a.clip.off + (cyc ? sp / cyc * ahead : 0) + 1) % 1) * d : at.has(n) || a.hold ? U.clamp(a.t + ahead, 0, d - 0.001) : (a.t + ahead + d) % d;
           for (const h of ["lo", "up"]) { const q = a[h], w = a.w[h] / (h === "lo" ? sLo : sUp); if (w > 0) { if (!q.isRunning()) q.play(); q.enabled = true; q.paused = false; q.time = t; q.setEffectiveWeight(w); } else if (q.enabled) { q.setEffectiveWeight(0); q.enabled = false; } }
         }
+        mixer.update(0); };
         for (const [e, q] of eyeRest) e.quaternion.copy(q);
-        mixer.update(0);
+        if (P.joinery) { P.joinery.before(); show(0); P.joinery.after(dt, show); } else show(0);
         // ---- where to look: eyes lead, the head follows, the shoulders help ----
         let ty = 0, tp = 0; const T = P.lookTarget, eyeY = (seated ? 1.18 : 1.62) + root.position.y;
         if (T) {
@@ -241,6 +247,8 @@ const People = {
           tp = -Math.atan2((T.y === undefined ? 1.6 : T.y) - eyeY, Math.max(0.4, Math.hypot(dx, dz)));
           if (Math.abs(ty) > 2.0) { ty = 0; tp = 0; }                                                 // behind me: don't owl
         }
+        else if (P.gaze) { ty = P.gaze.yaw; tp = P.gaze.pitch; }
+        if (P.tiltBack) tp -= P.tiltBack;
         ty = U.clamp(ty, -1.25, 1.25); tp = U.clamp(tp, -0.55, 0.6);
         const lk = P.look, k = 38, c = 2 * 0.95 * Math.sqrt(k);
         lk.vy += (k * (ty - lk.yaw) - c * lk.vy) * dt; lk.yaw += lk.vy * dt; lk.vp += (k * (tp - lk.pitch) - c * lk.vp) * dt; lk.pitch += lk.vp * dt;
@@ -252,9 +260,13 @@ const People = {
         // ---- the face ----
         P.animateFace(dt);
         // ---- a little weight on top of the capture: lean into starts, stops and turns ----
-        const acc = (P.mspeed - P._ls) / dt; P._ls = P.mspeed; const kk = 90, cc = 2 * 0.75 * Math.sqrt(kk), aim = U.clamp(acc * 0.006, -0.05, 0.06);
+        const acc = (P.mspeed - P._ls) / dt; P._ls = P.mspeed; const kk = 90, cc = 2 * 0.75 * Math.sqrt(kk), aim = S ? U.clamp(acc * 0.0025, -0.025, 0.03) : U.clamp(acc * 0.006, -0.05, 0.06);
         P.lean.vp += (kk * (aim - P.lean.pitch) - cc * P.lean.vp) * dt; P.lean.pitch += P.lean.vp * dt; P.lean.roll = U.damp(P.lean.roll, U.clamp(-dry / dt * P.mspeed * 0.008, -0.07, 0.07), 6, dt);
         pivot.rotation.x = P.lean.pitch; pivot.rotation.z = P.lean.roll;
+        if (P.stoop) { worldTurn(nodes.Spine, 0, P.stoop, face); worldTurn(nodes.Spine2, 0, P.stoop * 0.7, face); worldTurn(nodes.Neck, 0, -P.stoop * 0.9, face); }
+        if (P.feet) P.feet.solve(dt, seated || P.airborne);
+        if (P.arms) { P.arms.solve(dt); P.arms.fingers(); }
+        if (P.after) P.after(dt);
       },
 
       /* blink, smile, and shape words */
@@ -299,8 +311,10 @@ const People = {
         if (P.bubblePop !== undefined && P.bubblePop < 1) { P.bubblePop = Math.min(1, P.bubblePop + dt * 4); const u = P.bubblePop, s = (0.85 + 0.15 * u) * (1 + Math.sin(u * Math.PI) * 0.05); bubble.scale.set(1.25 * s, 0.47 * s, 1); }
       },
       /* a teleport isn't a step */
-      place(x, z, ry) { root.position.x = x; root.position.z = z; if (ry !== undefined) root.rotation.y = ry; P._lx = x; P._lz = z; P._lry = root.rotation.y; P.mspeed = 0; },
+      place(x, z, ry) { if (P.stride) { P.stride.land = null; if (P.stride.mode !== "script") P.stride.rest(0.12); } root.position.x = x; root.position.z = z; if (ry !== undefined) root.rotation.y = ry; P._lx = x; P._lz = z; P._lry = root.rotation.y; P.mspeed = 0; if (P.feet) P.feet.reset(); },
     };
+    P.join = () => {}; People.CURL = People.CURL || new THREE.Vector3(0, 0, 1);
+    if (o.stride) { P.stride = Body.stride(P); P.joinery = Body.joiner(P); P.feet = Body.planter(P); P.arms = Body.reacher(P); P.stride.on = true; }
     act(P.idle).w.lo = act(P.idle).w.up = 1; act(P.idle).t = Math.random() * 10; P.animate(1 / 60);
     if (o.anim && o.anim !== "idle") P.play(o.anim, 0.12);
     return P;

@@ -107,8 +107,8 @@ function lounge(F, x, z, ry, o = {}) {
 }
 
 /* sittable spot */
-function sitSpot(F, x, z, ry, label = "Sit for a moment", y = SEAT_Y) {
-  Kit.hot(F, { x, z, y: 1.3, r: 1.3, label, fn: () => Game.sit({ x, z, ry, y }) });
+function sitSpot(F, x, z, ry, label = "Sit for a moment", y = SEAT_Y, o = {}) {
+  Kit.hot(F, { x, z, y: 1.3, r: 1.3, label, act: "sit", rig: Object.assign({ x, z, ry, y }, o), fn: () => UI.say(CONTENT.texts.sit) });
 }
 
 /* a whole meeting table with chairs */
@@ -284,22 +284,15 @@ const Floors = {
     P(F, "lampRoundTable", -1.9, -4.7, 0, { y: 1.1, collide: false, s: 0.9 });
     Kit.light(F, -1.9, 1.9, -4.7, 0xffd9a0, 0.6, 4);
     F.npcSpecs.push({ model: "nova", x: 0.2, z: -5.4, ry: 0, behavior: "idle", quotes: "concierge", greeting: "Welcome to Sparsh HQ. I'm NOVA." });
-    Kit.hot(F, { x: 0, z: -2.2, y: 2.1, r: 2.1, label: "Talk to NOVA", fn: () => ChatBot.open(true) });
-    // guest book on a lectern
-    const gb = Kit.grp(F, 3.8, -2.2, -0.4);
-    Kit.B(gb, 0.5, 1.0, 0.4, Kit.M(0x2a1a10, { rough: 0.4 }), 0, 0.5, 0, { r: 0.03 });
-    Kit.B(gb, 0.62, 0.05, 0.46, Kit.M(0x2a1a10, { rough: 0.4 }), 0, 1.02, 0, { r: 0.02, rx: -0.25 });
-    Kit.B(gb, 0.52, 0.03, 0.36, Kit.M(0xf2ead6, { rough: 0.8 }), 0, 1.06, 0.01, { r: 0.01, rx: -0.25 });
-    Kit.C(gb, 0.006, 0.006, 0.16, Kit.gold(), 0.12, 1.1, 0.05, { rz: 1.2, seg: 5, cast: false });
-    Kit.colLocal(F, gb, 0, 0, 0.6, 0.5);
-    Kit.hot(F, { x: 3.8, z: -2.2, y: 1.7, r: 1.7, label: "Sign the guest book", fn: () => UI.openGuestbook(false) });
+    Kit.hot(F, { x: 0, z: -2.2, y: 2.1, r: 2.1, label: "Talk to NOVA", act: "hello", rig: { who: "nova" }, fn: () => ChatBot.open(true) });
+    Dress.guestBook(F, 3.8, -2.2, -0.12);
 
     // north wall: the backdrop
     Kit.neon(F, "SPARSH HQ", 0xffc36a, 0, 3.4, -9.76, 0, { size: 0.55, glow: 1.9, plate: false });
     Kit.poster(F, 7, 0.34, (c, w, h) => { c.clearRect(0, 0, w, h); c.font = `500 ${h * 0.62}px ${Kit.FONT}`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "#e9cf9a"; c.fillText(CONTENT.profile.motto.toUpperCase().split("").join(" "), w / 2, h / 2); }, 0, 2.72, -9.76, 0, { transparent: true, glow: 1.3 });
     Kit.B(F.group, 9.5, 3.2, 0.06, Kit.M(0x120c08, { rough: 0.3, env: 1.3 }), 0, 2.3, -9.86, { r: 0.02, cast: false });
     for (const sx of [-5.6, 5.6]) {
-      Kit.art(F, sx, 2.3, -9.85, 0, sx > 0 ? 7 : 3, 1.6, 2.0);
+      if (sx > 0) Kit.art(F, sx, 2.3, -9.85, 0, 7, 1.6, 2.0); else Dress.duckPortrait(F, sx, 2.3, -9.85, 0);
       Kit.sconce(F, sx - 1.25, 2.6, -9.9, 0); Kit.sconce(F, sx + 1.25, 2.6, -9.9, 0);
     }
     Kit.wallClock(F, -9.5, 2.9, -9.88, 0);
@@ -330,7 +323,7 @@ const Floors = {
     P(F, "bookcaseOpenLow", -7.2, 9.55, Math.PI, { tint: { wood: 0x2a1a10 } });
     Kit.plant(F, -13.2, 9.2, { kind: "monstera", s: 1.1, pot: "black" });
     F.npcSpecs.push({ model: "dev2", x: -9.35, z: 7.04, ry: Math.PI, behavior: "sit", seat: SEAT_Y, quotes: "dev" });
-    sitSpot(F, -9.0, 2.85, 0, "Sink into the lounge");
+    sitSpot(F, -9.4, 2.93, 0, "Sink into the lounge", 0.42);
 
     /* ---- the café (north-east), behind a glass screen ---- */
     Kit.glassRun(F, 7, -3.2, 14, -3.2, { h: 4.2, gaps: [[0.4, 2.2, "open"]], bandText: "CAFÉ" });
@@ -370,7 +363,7 @@ const Floors = {
       if (armed && Game.state === "play" && p.z > 9.3 && Math.abs(p.x) < 2) { armed = false; UI.exitAttempt(); }
     }});
     // painting lore
-    Kit.hot(F, { x: -5.6, z: -8.8, y: 3.6, r: 1.8, label: "A curious painting", fn: () => UI.say("« The Founder's First Debugger », oil on canvas. The duck has heard every 3 AM confession this building has to offer.") });
+    Kit.hot(F, { x: -5.6, z: -8.8, y: 3.6, r: 1.8, label: "A curious painting", act: "admire", rig: { x: -5.6, y: 2.1, z: -9.8, ry: 0, d: 1.75 }, fn: () => UI.say("« The Founder's First Debugger », oil on canvas. The duck has heard every 3 AM confession this building has to offer.") });
   },
 
   /* calibration room — not reachable from the elevator */

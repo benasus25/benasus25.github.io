@@ -1,3 +1,4 @@
 Scanned materials: Poly Haven (polyhaven.com) and ambientCG (ambientcg.com), both CC0 1.0. Resized and packed for the web.
 
 Earth imagery: NASA (public domain), via the three.js examples.
+Moon imagery: moon_1024.jpg from the three.js examples (three.js is MIT licensed), recompressed.

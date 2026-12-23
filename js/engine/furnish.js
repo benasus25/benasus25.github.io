@@ -45,12 +45,14 @@
       Kit.C(p, 0.197 * s, 0.197 * s, 0.01, Look.pbr("carpet", 0x2a1c12), x, y + 0.332 * s, z, { seg: 32, cast: false }); return 0.33 * s;
     },
     plant(F, x, z, o = {}) {
-      const g = Kit.grp(F, x, z, o.ry || Kit.seeded(x, z)() * 6, o.y || 0), s = o.s || 1, kind = o.kind || "monstera"; let top = 0;
-      const on = (n, k, y) => Furn.put(F, n, 0, 0, 0, { parent: g, y, s: k });
+      const g = Kit.grp(F, x, z, o.ry || Kit.seeded(x, z)() * 6, o.y || 0), s = o.s || 1, kind = o.kind || "monstera"; let top = 0, leaves;
+      const on = (n, k, y) => { leaves = Furn.put(F, n, 0, 0, 0, { parent: g, y, s: k }); };
       if (kind === "fern") on("potted_plant_02", 1.05 * s, 0);
       else { top = Kit.pot(g, 0, 0, 0, s * (kind === "palm" || kind === "fiddle" ? 1.15 : 1), o.pot); if (kind === "palm") on("pachira_aquatica_01_a", 0.95 * s, top - 0.02); else if (kind === "fiddle") on("pachira_aquatica_01_d", 1.15 * s, top - 0.02); else if (kind === "snake") on("anthurium_botany_01_b", 1.0 * s, top - 0.02); else on("calathea_orbifolia_01_a", 1.25 * s, top - 0.02); }
       Kit.collide(F, x, z, 0.5 * s, 0.5 * s, 0, { aoK: 0.7 });
-      if (o.interact !== false) Kit.hot(F, { x, z, y: 1.5 * s + 0.4, r: 1.5, label: "Water the plant", fn: () => { AudioSys.sfx("water"); UI.say(U.pick(CONTENT.texts.plant || ["It looks happier already."])); } }); return g;
+      if (o.interact !== false) Kit.hot(F, { x, z, y: 1.5 * s + 0.4, r: 1.5, label: "Water the plant", act: "water", rig: { s, soil: top || 0.3 * s,
+        // a drink: the leaves shiver under the drops, then stand a little taller
+        *perk() { let v = 0, a = 0, u = 0; while (u < 3.2) { const dt = 1 / 60; u += dt; v += (-70 * a - 5 * v + (u < 1.9 ? Math.sin(u * 23) * 4.2 + Math.sin(u * 37) * 2.6 : 0)) * dt; a += v * dt; leaves.rotation.set(a * 0.5, 0, a * 0.42); const h = 1 + 0.045 * (1 - Math.exp(-u * 1.6)) * (1 + 0.6 * Math.exp(-u) * Math.sin(u * 5)); leaves.scale.y = leaves.scale.x * h; yield; } leaves.rotation.set(0, 0, 0); } }, fn: () => UI.say(U.pick(CONTENT.texts.plant || ["It looks happier already."])) }); return g;
     },
     tree(F, x, z, o = {}) {
       const s = o.s || 1, w = 1.5 * s; const stone = Look.pbr("concrete", 0x5d5f64);

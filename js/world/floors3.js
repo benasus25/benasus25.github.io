@@ -235,7 +235,7 @@ extend("f7", (F) => {
   const tvc = Kit.grp(F, -5.2, 2.5, 0);
   Kit.B(tvc, 2.6, 0.5, 0.5, Kit.M(0x1c120c, { rough: 0.35 }), 0, 0.25, 0, { r: 0.03 });
   Kit.colLocal(F, tvc, 0, 0, 2.6, 0.55);
-  Dress.tvMatch(F, -5.2, 1.2, 2.45, 0);
+  Dress.tvMatch(F, -5.2, 1.2, 2.45, 0, { seat: { x: -5.3, z: 6.58, ry: Math.PI, y: 0.42 } });
   P(F, "speakerSmall", -6.8, 2.55, 0, { y: 0.5, collide: false });
   P(F, "speakerSmall", -3.6, 2.55, 0, { y: 0.5, collide: false });
   // trophy cabinet & bar
@@ -262,29 +262,16 @@ extend("f7", (F) => {
   Kit.rug(F, 11.4, -7.6, 3.6, 3.0, 0, { kind: "persian", colors: [0x1c2230, 0xd9a441, 0x3a1a1a] });
   for (const px of [-6.4, -4.0]) Kit.pendant(F, px, 5.2, { h: 3.9, drop: 1.5, style: "globe", color: 0xffd8a0, light: px < -5, intensity: 1.0 });
   // mini football goal (the ball lives nearby)
-  const goal = Kit.grp(F, 6.4, 5.6, -0.3);
-  const post = Kit.M(0xf4f4f2, { rough: 0.4 });
-  for (const s of [-1, 1]) Kit.C(goal, 0.04, 0.04, 1.2, post, s * 1.1, 0.6, 0, { seg: 8 });
-  Kit.C(goal, 0.04, 0.04, 2.24, post, 0, 1.2, 0, { rz: Math.PI / 2, seg: 8 });
-  const net = Kit.canvasTex(256, 128, (c, w, h) => { c.clearRect(0, 0, w, h); c.strokeStyle = "rgba(255,255,255,0.7)"; c.lineWidth = 1.5; for (let x = 0; x <= w; x += 12) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); } for (let y = 0; y <= h; y += 12) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); } });
-  const netM = new THREE.MeshBasicMaterial({ map: net, transparent: true, side: THREE.DoubleSide, depthWrite: false });
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.2), netM); back.position.set(0, 0.6, -0.6); back.rotation.x = 0.4; goal.add(back);
-  Kit.colLocal(F, goal, 0, -0.3, 2.3, 0.7);
+  Dress.goal(F, 6.4, 5.6, -2.237);
   // L-shaped conversation lounge in the middle of the room
   Kit.rug(F, 4.2, 1.2, 4.6, 3.6, 0, { kind: "geo", colors: [0x1c2230, 0x2a3040, 0xd9a441] });
   P(F, "loungeDesignSofa", 4.0, -0.2, 0, { tint: { carpet: 0xe8e2d4, metal: 0xd9a441 } });
   P(F, "loungeDesignChair", 6.1, 1.6, -Math.PI / 2, { tint: { carpet: 0x7a2a20, metal: 0xd9a441 } });
   P(F, "tableCoffeeSquare", 4.0, 1.5, 0, { tint: { wood: 0x1c120c } });
   Kit.mug(F.group, 4.2, 0.46, 1.4, 0xf4f1ea);
-  sitSpot(F, 4.0, -0.25, 0, "Sink into the sofa");
+  sitSpot(F, 4.0, -0.17, 0, "Sink into the sofa", 0.41);
   // upright piano
-  const pi = Kit.grp(F, 10.8, 7.8, -Math.PI / 2);
-  Kit.B(pi, 1.5, 1.2, 0.55, Kit.M(0x0e0c0c, { rough: 0.15, env: 1.6 }), 0, 0.6, -0.1, { r: 0.03 });
-  Kit.B(pi, 1.45, 0.05, 0.3, Kit.M(0xf4f2ea, { rough: 0.3 }), 0, 0.76, 0.28, { r: 0.01 });
-  for (let i = 0; i < 20; i++) if ([1, 2, 4, 5, 6].includes(i % 7)) Kit.B(pi, 0.03, 0.03, 0.16, Kit.M(0x0e0c0c), -0.68 + i * 0.07, 0.8, 0.22, { r: 0.004, cast: false });
-  Kit.B(pi, 0.9, 0.08, 0.4, Kit.M(0x0e0c0c, { rough: 0.2 }), 0, 0.46, 0.75, { r: 0.02 });
-  Kit.colLocal(F, pi, 0, 0.2, 1.6, 1.3);
-  Kit.hot(F, { x: 9.8, z: 7.8, y: 1.8, r: 1.6, label: "Play the piano", fn: () => { [523, 659, 784, 1047].forEach((f, i) => AudioSys.tone(f, 0.6, "triangle", 0.08, i * 0.18)); UI.say("Four notes of the Champions League anthem. Everyone in the building stands up a little straighter."); } });
+  Dress.piano(F, 10.8, 7.8, -Math.PI / 2);
   Kit.neon(F, "HALA MADRID", 0xffd166, -13.84, 3.3, 0, Math.PI / 2, { size: 0.32, glow: 1.9, plate: false });
   Kit.plant(F, 12.6, 9.0, { kind: "monstera", s: 1.2, pot: "black", interact: false });
 });

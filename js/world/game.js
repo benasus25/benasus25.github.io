@@ -150,7 +150,6 @@ const Game = {
   onResize() {
     const w = window.innerWidth, h = window.innerHeight;
     Game.camera.aspect = w / h;
-    if (Game.cam.mode !== "cine") Game.camera.fov = Game.fovFor(Game.floorIndex === "P" ? 48 : 54);
     Game.camera.updateProjectionMatrix();
     const pr = Game.retro ? 0.2 : Game.pixelRatio();
     Game.renderer.setPixelRatio(pr);
@@ -315,7 +314,7 @@ const Game = {
       setTimeout(() => AudioSys.thunder(), 500 + Math.random() * 800);
     }
     Game.flash = Math.max(0, (Game.flash || 0) - dt * 2.5);
-    Game.flashLight.intensity = Game.flash * 1.4;
+    Game.flashLight.intensity = Game.flash * 0.5;
   },
 
   /* ================= floors ================= */
@@ -342,6 +341,7 @@ const Game = {
     Game.attachDecor(F);
     Game.buildMarkers(F);
     Game.buildNav(F);
+    Things.dress(F);
     Game.scene.add(F.group);
     Game.floorsBuilt[idx] = F;
     return F;
@@ -360,8 +360,8 @@ const Game = {
     if (!F.env) Game.settle(F);
     const sp = opts.spawn || F.spawn;
     const p = Game.player;
-    p.x = sp.x; p.z = sp.z; p.ry = sp.ry; p.vx = p.vz = 0; p.path = null; p.sitting = null; p.pending = null;
-    gsap.killTweensOf(p); p.rise = 0;
+    p.x = sp.x; p.z = sp.z; p.ry = sp.ry; p.vx = p.vz = 0; p.path = null; p.sitting = null; p.pending = null; if (p.place) p.place(sp.x, sp.z, sp.ry);
+    Acts.quit(); gsap.killTweensOf(p); p.y = 0;
     p._lx = p.x; p._lz = p.z; p._lry = p.ry; p.mspeed = 0;
     p.root.position.set(p.x, 0, p.z); p.root.rotation.y = p.ry;
     p.play("idle", 0);
@@ -373,7 +373,6 @@ const Game = {
     // frame arrivals from a diagonal (over the shoulder), not dead-behind
     Game.cam.tYaw = sp.ry + (opts.yawOffset !== undefined ? opts.yawOffset : F.yawOffset !== undefined ? F.yawOffset : -0.6);
     Game.cam.tDist = idx === "P" ? 5.6 : 4.9; Game.cam.tPitch = idx === "P" ? 0.14 : 0.2;
-    Game.camera.fov = Game.fovFor(idx === "P" ? 48 : 54); Game.camera.updateProjectionMatrix();
     if (idx !== "P") Game.cam.tYaw = Game.bestYaw(Game.pivotFor(p), Game.cam.tYaw, Game.cam.tPitch, Game.cam.tDist);
     Game.snapCamera();
     for (const c of F.cut) { c.k = 1; c.g.scale.y = 1; }
@@ -501,11 +500,11 @@ const Game = {
       if (!vis) continue;
       const cp = Game.camera.position;
       gem.visible = Math.hypot(cp.x - it.x, cp.y - m.position.y, cp.z - it.z) > 3.4;
-      const hot = it === Game.nearInteract || it === Game.hover;
+      const hot = !Game.player.act && (it === Game.nearInteract || it === Game.hover);
       const s = U.damp(gem.scale.x, hot ? 1.8 : 1, 10, dt);
       gem.scale.setScalar(s);
       gem.rotation.y += dt * (hot ? 3 : 1.2);
-      ring.quaternion.copy(Game.camera.quaternion); ring.material.opacity = (hot ? 0.95 : 0.5) * U.clamp((9 - d) / 3, 0, 1); gem.visible = gem.visible && d < 9; ring.visible = gem.visible;
+      ring.quaternion.copy(Game.camera.quaternion); ring.material.opacity = (hot ? 0.95 : 0.5) * U.clamp((9 - d) / 3, 0, 1); gem.visible = gem.visible && d < 9 && !(p.act && d < 3.4); ring.visible = gem.visible;
       ring.scale.setScalar(hot ? 1.5 + Math.sin(t * 4) * 0.12 : 1 + Math.sin(t * 1.6 + seed) * 0.06);
     }
   },
@@ -592,7 +591,7 @@ const Game = {
 
   /* ================= player & guide ================= */
   createActors() {
-    const P = People.make("visitor", { x: 0, z: 6 });
+    const P = People.make("visitor", { x: 0, z: 6, stride: true });
     Object.assign(P, { x: 0, z: 6, ry: Math.PI, vx: 0, vz: 0, path: null, sitting: null, held: 0, onStep: () => { if (Game.state === "play" || Game.state === "cinematic") AudioSys.sfx("step"); } });
     Game.player = P;
 
@@ -603,9 +602,12 @@ const Game = {
 
   updatePlayer(dt) {
     const p = Game.player;
-    // where the eyes go: the exhibit you're at, else whoever is talking nearby
+    Game.movePlayer(dt);
+    // where the eyes go: the exhibit you're at, else whoever is talking nearby, else where you're headed
     const cur = typeof Guide !== "undefined" ? Guide.cur : null;
+    Acts.update(dt);
     if (p.lookOverride) p.lookTarget = p.lookOverride;
+    else if (p.act && p.act.look !== undefined) p.lookTarget = p.act.look;
     else if (cur) { const f = cur.focus || cur; p.lookTarget = { x: f.x, y: f.y === undefined ? 1.4 : f.y, z: f.z }; }
     else {
       let tgt = null, bd = 3.4;
@@ -616,10 +618,22 @@ const Game = {
       }
       p.lookTarget = tgt;
     }
+    if (Game.state === "play" && !p.act) {
+      const g = p.gaze || (p.gaze = { yaw: 0, pitch: 0 }), moving = p.spd > 0.3, view = U.wrap(Game.cam.yaw - p.ry);
+      const to = moving ? U.clamp((p.heading || 0) * 0.8, -0.8, 0.8) : Math.abs(view) < 1.7 ? U.clamp(view * 0.55, -0.6, 0.6) : 0;      // standing: a glance the way you're looking
+      g.yaw = U.damp(g.yaw, to, 5, dt);
+    } else p.gaze = null;
     p.animate(dt);
     p.tickBubble(dt);
-    if (Game.state !== "play" || p.sitting) p.spd = p.acc = p.tv = 0;      // whoever moves you next starts from rest
-    if (Game.state !== "play") return;
+  },
+
+  /* what your hands on the controls ask for → what the body does */
+  movePlayer(dt) {
+    const p = Game.player, S = p.stride, F = Game.F;
+    if (Game.state !== "play" && !p.act) {      // a scene is moving you: the legs follow whatever speed you're really going
+      if (S.on) { S.rest(0.2); S.on = false; } p.spd = p.acc = p.tv = p.heading = 0; return;
+    }
+    if (!S.on) { S.on = true; S.mode = "rest"; S.clip = null; p.join(0.2); p.spd = p.acc = p.tv = 0; }
     let ix = 0, iz = 0, turn = 0;
     if (!UI.isTyping()) {
       if (Game.keys.has("w") || Game.keys.has("ArrowUp")) iz += 1;
@@ -634,96 +648,101 @@ const Game = {
       Game.cam.tYaw += turn * dt * 1.9; Game.cam.manualT = Game.time;
       if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.lookAcc += dt * 2; if (Tutorial.lookAcc > 0.8) Tutorial.notify("look"); }
     }
-    if (p.sitting) {
-      if (ix || iz || p.path) {
-        // get up: a short rise back to where you stood, then you're free to move
-        gsap.killTweensOf(p);
-        p.sitting = null; p.rise = 0.7; p.riseFrom = { x: p.x, z: p.z, y: p.root.position.y }; p.play("idle", 0.3);
-      } else { p.play("sit"); p.root.position.set(p.x, p.sitY !== undefined ? p.sitY : (p.seatY || 0), p.z); p.root.rotation.y = p.ry; return; }
-    }
-    if (p.rise > 0) {
-      p.rise -= dt;
-      const k = 1 - Math.max(0, p.rise) / 0.7, e = k * k * (3 - 2 * k), f = p.riseFrom;
-      p.x = f.x + (p.standX - f.x) * e; p.z = f.z + (p.standZ - f.z) * e;
-      p.root.position.set(p.x, f.y * (1 - e), p.z);
-      if (p.rise > 0) return;
-    }
-    let dx = 0, dz = 0, ease = 1;
     const manual = Math.hypot(ix, iz) > 0.05;
-    if (manual) {
+    // hands full? moving off puts things down first
+    if (p.act) {
+      if (manual) Acts.leave(); else if (p.path && !p.act.walking) { Acts.defer(); Acts.leave(); }
+      Acts.tick(dt);
+      if (p.act && !p.act.walking) { const [mx, mz] = S.step(dt, false, p.ry, 0, {}); p.x += mx; p.z += mz; p.vx = p.vz = p.heading = 0; p.root.position.set(p.x, p.y || 0, p.z); p.root.rotation.set(0, p.ry, 0); return; }
+    }
+    let dx = 0, dz = 0, left, land = null, tiny = false;
+    if (manual && !p.act) {
       p.path = null; p.pending = null;
       const y = Game.cam.yaw, fx = Math.sin(y), fz = Math.cos(y), rx = -Math.cos(y), rz = Math.sin(y);
       const m = Math.max(1, Math.hypot(ix, iz));
       dx = (fx * iz + rx * ix) / m; dz = (fz * iz + rz * ix) / m;      // shorter than 1 on a half-pushed thumbstick
       if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.moveAcc += dt * 3; if (Tutorial.moveAcc > 2.5) Tutorial.notify("move"); }
     } else if (p.path && p.path.length) {
-      // corner-cutting path follow: aim past intermediate waypoints, ease into the last one
+      // corner-cutting path follow: aim past intermediate waypoints, plan the stop into the last one
+      while (p.path.length > 1 && Math.hypot(p.path[0].x - p.x, p.path[0].z - p.z) < 0.45) p.path.shift();      // round a corner without breaking step
       const last = p.path.length === 1, wp = p.path[0];
-      const ddx = wp.x - p.x, ddz = wp.z - p.z, d = Math.hypot(ddx, ddz);
-      if (d < (last ? 0.16 : 0.45)) { p.path.shift(); if (!p.path.length) { p.path = null; Game.arrive(); } }
+      const ddx = wp.x - p.x, ddz = wp.z - p.z, d = Math.hypot(ddx, ddz); tiny = p.pathLen < 1.15;
+      if (d < (last ? (tiny ? 0.05 : 0.09) : 0.45) || last && S.mode === "rest" && p.moved && d < 0.35) { p.path.shift(); if (!p.path.length) { p.path = null; Game.arrive(); } }
       else {
         dx = ddx / d; dz = ddz / d;
-        if (last) ease = d;      // metres left: turned into a braking speed below
+        if (last) { left = d; land = wp; }
         // give up gracefully if something (an NPC, a chair) pins us in place
         p.stuckT = (p.stuckT || 0) + dt;
-        if (p.stuckT > 0.6) { if (Math.hypot(p.x - (p.stuckX || 0), p.z - (p.stuckZ || 0)) < 0.12) { p.path = null; Game.arrive(); } p.stuckT = 0; p.stuckX = p.x; p.stuckZ = p.z; }
+        if (p.stuckT > 0.9) { if (Math.hypot(p.x - (p.stuckX || 0), p.z - (p.stuckZ || 0)) < 0.1) { p.path = null; Game.arrive(); } p.stuckT = 0; p.stuckX = p.x; p.stuckZ = p.z; }
       }
     } else if (p.pending) Game.arrive();
     // stroll for a short hop, jog for a long one, sprint on Shift: speeds the captured gaits were made for
     p.held = manual ? p.held + dt : 0;
-    const onPath = !!(p.path && p.path.length), hk = U.clamp((p.held - 0.3) / 1.1, 0, 1);
-    let sp = Game.keys.has("Shift") ? 5.3 : onPath ? (p.pathLen > 18 ? 4.6 : p.pathLen > 6 ? 3.3 : 1.7) : U.lerp(1.7, 3.3, hk * hk * (3 - 2 * hk));
-    if (onPath && p.path.length === 1 && ease !== 1) sp = Math.min(sp, Math.max(0.55, Math.sqrt(5 * ease)));      // brake to a stop on the mark
-    // a body has a heading and a stride: it turns towards where you point and walks where it faces, so changes of
-    // direction are arcs, about-turns are a plant and a pivot, and nothing ever slides sideways
-    const mag = Math.min(1, Math.hypot(dx, dz)), want = mag > 0, aim = want ? Math.atan2(dx, dz) : p.ry;
-    if (!p.vx && !p.vz) { p.spd = 0; p.acc = 0; }          // something stopped or moved us (a lift, a chair, a new floor)
-    let off = U.wrap(aim - p.ry);
-    const top = 9 - Math.min(3.4, p.spd * 0.8);
-    p.tv = U.damp(p.tv || 0, want ? U.clamp(off * 7, -top, top) : 0, 22, dt); p.ry = U.wrap(p.ry + p.tv * dt); off = U.wrap(aim - p.ry);
-    const turnK = 1 - U.clamp((Math.abs(off) - 0.5) / 1.5, 0, 0.9), goal = want ? sp * mag * turnK : 0;
-    p.acc = U.damp(p.acc || 0, U.clamp((goal - p.spd) * 9, -11, 7.5), 20, dt); p.spd = Math.max(0, p.spd + p.acc * dt); if (!want && p.spd < 0.05) p.spd = 0;
-    const dir = p.ry + off * (onPath ? 0.65 : 0.25);          // on a planned route, hold the line through doorways
-    p.vx = Math.sin(dir) * p.spd; p.vz = Math.cos(dir) * p.spd;
-    const R = 0.3, F = Game.F;
-    const ox = p.x, oz = p.z;
-    let x = p.x + p.vx * dt, z = p.z + p.vz * dt;
-    // circle-vs-box resolution: slides along walls and rolls around corners instead of snagging
-    for (let it = 0; it < 3; it++) {
-      for (const c of F.colliders) {
-        if (x < c.x1 - R || x > c.x2 + R || z < c.z1 - R || z > c.z2 + R) continue;
-        const qx = U.clamp(x, c.x1, c.x2), qz = U.clamp(z, c.z1, c.z2);
-        const ex = x - qx, ez = z - qz, d2 = ex * ex + ez * ez;
-        if (d2 >= R * R) continue;
-        if (d2 < 1e-9) {
-          const l = x - c.x1, r = c.x2 - x, b = z - c.z1, t = c.z2 - z, mn = Math.min(l, r, b, t);
-          if (mn === l) x = c.x1 - R; else if (mn === r) x = c.x2 + R; else if (mn === b) z = c.z1 - R; else z = c.z2 + R;
-        } else { const d = Math.sqrt(d2); x = qx + ex / d * R; z = qz + ez / d * R; }
+    const onPath = !!(p.path && p.path.length), hk = U.clamp((p.held - 0.5) / 1.1, 0, 1);
+    let sp = Game.keys.has("Shift") ? 5.3 : onPath ? (p.pathLen > 18 ? 4.6 : p.pathLen > 6 ? 3.2 : 1.5) : U.lerp(1.6, 3.3, hk * hk * (3 - 2 * hk));
+    if (onPath && tiny) sp = Math.min(sp, Math.max(0.3, Math.sqrt(1.7 * (left === undefined ? 1 : left)), 0));
+    if (onPath && p.pathLen > 6 && left !== undefined && left < 3.2) sp = Math.min(sp, 1.6 + Math.max(0, left - 1.6) * 0.9);      // slow to a walk before you arrive
+    // something solid straight ahead? ease off before it, rather than into it
+    if ((dx || dz) && (manual || !onPath)) { const m = Math.hypot(dx, dz), room = Game.roomAhead(p, dx / m, dz / m, 1.5); if (room < 1.5) sp = Math.min(sp, Math.max(room < 0.04 ? 0 : 0.35, Math.sqrt(5.5 * room))); }
+    const mag = Math.min(1, Math.hypot(dx, dz)), want = mag > 0 && !(manual && sp < 0.02), aim = want ? Math.atan2(dx, dz) : p.ry;
+    p.heading = want ? U.wrap(aim - p.ry) : 0;
+    const [sx, sz] = S.step(dt, want, aim, Math.max(sp * mag, want ? 0.5 : 0), { path: onPath, left, land, tiny, fresh: manual });
+    p.moved = want ? p.moved || p.spd > 0.4 : onPath && p.moved;
+    p.vx = dt > 0 ? sx / dt : 0; p.vz = dt > 0 ? sz / dt : 0;
+    const R = 0.3, ox = p.x, oz = p.z;
+    let x = p.x + sx, z = p.z + sz;
+    if (S.mode !== "script" && !p.noclip) {
+      const fx = x, fz = z;
+      // circle-vs-box resolution: slides along walls and rolls around corners instead of snagging
+      for (let it = 0; it < 3; it++) {
+        for (const c of F.colliders) {
+          if (x < c.x1 - R || x > c.x2 + R || z < c.z1 - R || z > c.z2 + R) continue;
+          const qx = U.clamp(x, c.x1, c.x2), qz = U.clamp(z, c.z1, c.z2);
+          const ex = x - qx, ez = z - qz, d2 = ex * ex + ez * ez;
+          if (d2 >= R * R) continue;
+          if (d2 < 1e-9) {
+            const l = x - c.x1, r = c.x2 - x, b = z - c.z1, t = c.z2 - z, mn = Math.min(l, r, b, t);
+            if (mn === l) x = c.x1 - R; else if (mn === r) x = c.x2 + R; else if (mn === b) z = c.z1 - R; else z = c.z2 + R;
+          } else { const d = Math.sqrt(d2); x = qx + ex / d * R; z = qz + ez / d * R; }
+        }
       }
-    }
-    x = U.clamp(x, F.bounds.x1 + R, F.bounds.x2 - R); z = U.clamp(z, F.bounds.z1 + R, F.bounds.z2 - R);
-    if (F.ring) {   // round rooms keep you inside the circle
-      const rx = x - F.ring.x, rz = z - F.ring.z, rd = Math.hypot(rx, rz), rm = F.ring.r - R;
-      if (rd > rm) { x = F.ring.x + rx / rd * rm; z = F.ring.z + rz / rd * rm; }
+      x = U.clamp(x, F.bounds.x1 + R, F.bounds.x2 - R); z = U.clamp(z, F.bounds.z1 + R, F.bounds.z2 - R);
+      if (F.ring) {   // round rooms keep you inside the circle
+        const rx = x - F.ring.x, rz = z - F.ring.z, rd = Math.hypot(rx, rz), rm = F.ring.r - R;
+        if (rd > rm) { x = F.ring.x + rx / rd * rm; z = F.ring.z + rz / rd * rm; }
+      }
+      // stepping back from a desk or a sofa you were tucked in against: ease out of it rather than pop
+      if (p.soft) { const l = Math.hypot(x - fx, z - fz), m = 1.9 * dt; if (l > m) { x = fx + (x - fx) / l * m; z = fz + (z - fz) / l * m; } else p.soft = false; }
+      // what actually happened becomes the speed (no marching on the spot against a wall)
+      const real = Math.hypot(x - ox, z - oz), asked = Math.hypot(sx, sz); if (asked > 0.002 && real < asked * 0.93) S.blocked(real, asked, dt); else S.jam = 0;
     }
     p.x = x; p.z = z;
-    // what actually happened becomes the speed (no marching on the spot against a wall)
-    if (dt > 0) { const real = Math.hypot(x - ox, z - oz) / dt; if (real < p.spd) p.spd = U.lerp(p.spd, real, 0.35); }
-    const speed = p.spd;
-    if (speed > 0.25) {
-      const face = p.ry;
-      if (p.layer && !p.layerOnce && p.layerName !== "sit") p.play("walk");
+    if (p.spd > 0.25) {
+      if (p.layer && !p.layerOnce && p.layerName !== "sit" && !p.carry) p.play("walk");
       // the camera drifts gently in behind you — only when you're heading away from it,
       // never while you steer it, never when strafing (that's what made walks spiral)
       if (!Game.cam.drag && Game.touch.lookId < 0 && Game.time - Game.cam.manualT > 1.6 && (!manual || iz > 0.3)) {
-        let d = face - Game.cam.tYaw;
-        while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-        if (Math.abs(d) < 1.3) Game.cam.tYaw += d * Math.min(1, dt * (manual ? 1.1 : 0.9) * Math.min(1, speed / 3) * Math.min(1, (Game.time - Game.cam.manualT - 1.6) / 1.5));
+        const d = U.wrap(p.ry - Game.cam.tYaw);
+        if (Math.abs(d) < 1.3) Game.cam.tYaw += d * Math.min(1, dt * (manual ? 1.1 : 0.9) * Math.min(1, p.spd / 3) * Math.min(1, (Game.time - Game.cam.manualT - 1.6) / 1.5));
       }
-      if (Game.cam.mode === "focus") Game.release();
+      if (Game.cam.mode === "shot" && !p.act) Game.release();
     }
-    p.root.position.set(p.x, 0, p.z);
+    p.root.position.set(p.x, p.y || 0, p.z);
     p.root.rotation.set(0, p.ry, 0);
+  },
+
+  /* metres of free floor in a direction before something you'd walk square into (a glancing wall you slide along doesn't count) */
+  roomAhead(p, dx, dz, far) {
+    const F = Game.F, R = 0.3; let best = far;
+    for (const c of F.colliders) {
+      const x1 = c.x1 - R, x2 = c.x2 + R, z1 = c.z1 - R, z2 = c.z2 + R;
+      const tx1 = dx ? (x1 - p.x) / dx : (p.x > x1 && p.x < x2 ? -9 : 99), tx2 = dx ? (x2 - p.x) / dx : (p.x > x1 && p.x < x2 ? 99 : -9), tz1 = dz ? (z1 - p.z) / dz : (p.z > z1 && p.z < z2 ? -9 : 99), tz2 = dz ? (z2 - p.z) / dz : (p.z > z1 && p.z < z2 ? 99 : -9);
+      const ex = Math.min(tx1, tx2), ez = Math.min(tz1, tz2), t = Math.max(ex, ez), u = Math.min(Math.max(tx1, tx2), Math.max(tz1, tz2));
+      if (t > u || u < 0 || t >= best || t < -0.05) continue;
+      if (Math.abs(ex > ez ? dx : dz) > 0.75) best = Math.max(0, t);
+    }
+    const b = F.bounds, bx = dx > 0.75 ? (b.x2 - R - p.x) / dx : dx < -0.75 ? (b.x1 + R - p.x) / dx : far, bz = dz > 0.75 ? (b.z2 - R - p.z) / dz : dz < -0.75 ? (b.z1 + R - p.z) / dz : far;
+    return Math.max(0, Math.min(best, bx, bz));
   },
 
   walkTo(x, z, pending) {
@@ -743,34 +762,10 @@ const Game = {
     if (Math.hypot(p.x - it.x, p.z - it.z) <= it.r + 0.4) Game.useInteract(it);
   },
 
+  /* using something: your body does it (acts.js), and the thing answers */
   useInteract(it) {
-    const p = Game.player;
-    // turn to face it (a quick ease, not a snap), then reach for it
-    let face = Math.atan2(it.x - p.x, it.z - p.z), d0 = face - p.ry;
-    while (d0 > Math.PI) d0 -= Math.PI * 2; while (d0 < -Math.PI) d0 += Math.PI * 2;
-    gsap.killTweensOf(p, "ry");
-    gsap.to(p, { ry: p.ry + d0, duration: 0.28, ease: "power2.out", onUpdate: () => p.root.rotation.set(0, p.ry, 0) });
-    p.play(it.press ? "press" : "think", 0.3, true);
-    AudioSys.sfx("blip");
-    if (it.focus) Game.focusOn(it.focus);
-    it.fn();
     if (typeof Tutorial !== "undefined") Tutorial.notify("interact");
-  },
-
-  sit(seat) {
-    const p = Game.player;
-    if (p.sitting) return;
-    p.standX = p.x; p.standZ = p.z;
-    p.sitting = true; p.path = null; p.rise = 0;
-    p.seatY = (seat.y || People.SEAT) - People.SEAT; p.sitY = 0;
-    p.vx = p.vz = 0;
-    // turn and lower onto the seat over a beat (not a teleport onto it)
-    let d = seat.ry - p.ry; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-    gsap.killTweensOf(p);
-    gsap.to(p, { x: seat.x, z: seat.z, ry: p.ry + d, sitY: p.seatY, duration: 0.85, ease: "power2.inOut" });
-    p.play("sit", 0.5);
-    AudioSys.sfx("pop");
-    UI.say(CONTENT.texts.sit);
+    Acts.start(it, it.act && Acts.DO[it.act] ? it.act : "touch");
   },
 
   updateGuide(dt, t) {
@@ -778,216 +773,8 @@ const Game = {
     Guide.update(dt, t);
   },
 
-  /* ================= camera ================= */
-  pivotFor(p) {
-    const sp = Math.hypot(p.vx || 0, p.vz || 0), lead = Math.min(1, sp / 3) * 0.9;
-    // aim a little above the head: the character sits in the lower third, the room fills the frame
-    return new THREE.Vector3(p.x + Math.sin(p.ry) * lead, 1.5, p.z + Math.cos(p.ry) * lead);
-  },
-  orbit(pivot, yaw, pitch, dist) {
-    const cp = Math.cos(pitch);
-    return new THREE.Vector3(pivot.x - Math.sin(yaw) * cp * dist, Math.max(1.4, pivot.y + Math.sin(pitch) * dist), pivot.z - Math.cos(yaw) * cp * dist);
-  },
-  /* ---- spring arm ----
-     The camera lives INSIDE the building: under the ceiling, inside the outer walls,
-     and on the visitor's side of every partition. Walls never have to vanish. */
-  camCeil(F) { return F && F.idx !== "P" ? (F.camCeil || F.ceilH) - 0.35 : 60; },
-  armSolve(pivot, yaw, pitch, dist) {
-    const F = Game.F, ceil = Game.camCeil(F);
-    // zoom sets how far back we stand, pitch how high we'd like to be; the ceiling caps the height
-    // (so indoors a steeper pitch walks the lens in closer instead of punching through the roof)
-    let y = Math.max(1.3, Math.min(ceil, pivot.y + Math.sin(pitch) * dist));
-    const hd = Math.max(0.6, Math.cos(pitch) * dist);
-    const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
-    const y0 = y;
-    if (F && !Game._strictDoors) y = Game.threadDoors(pivot, dx, dz, hd, y);
-    return { y, hd, dx, dz, free: Game.armFree(pivot, dx, dz, hd, y), threaded: y < y0 - 0.01 };
-  },
-  nearDoor(pv, w) {
-    const ex = w.x2 - w.x1, ez = w.z2 - w.z1, l2 = ex * ex + ez * ez || 1;
-    const u = U.clamp(((pv.x - w.x1) * ex + (pv.z - w.z1) * ez) / l2, 0, 1);
-    return Math.hypot(pv.x - (w.x1 + ex * u), pv.z - (w.z1 + ez * u)) < 2.4;
-  },
-  /* an arm that passes through a doorway dips to pass under the lintel (like a crew threading a door) */
-  threadDoors(pv, dx, dz, hd, cy) {
-    for (const w of Game.F.camWalls) {
-      if (!w.door || !Game.nearDoor(pv, w)) continue;
-      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, len = Math.hypot(ex, ez); if (len < 1e-4) continue;
-      const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
-      const ax = w.x1 - pv.x, az = w.z1 - pv.z;
-      const t = (ax * ez - az * ex) / den; if (t <= 0.05 || t >= hd) continue;
-      const u = (ax * dz - az * dx) / den; if (u < 0.25 || u > 0.75) continue;
-      const lim = w.lintel - 0.3, yy = pv.y + (cy - pv.y) * (t / hd);
-      if (yy > lim) cy = Math.max(pv.y + 0.15, pv.y + (lim - pv.y) * hd / t);
-    }
-    return cy;
-  },
-  /* how far (horizontally) the arm can reach from the pivot before something solid gets in the way */
-  armFree(pv, dx, dz, hd, cy) {
-    const F = Game.F; if (!F) return hd;
-    const M = 0.42;                          // clearance so the near plane never kisses a wall
-    let best = hd;
-    const b = F.bounds;
-    if (b) {
-      // outdoors the lens may drift past the walkable plaza (but never into the tower face)
-      const g = F.idx === "P" ? 12 : 0;
-      const x1 = b.x1 + M - g, x2 = b.x2 - M + g, z1 = b.z1 + M, z2 = b.z2 - M + g;
-      if (dx > 1e-6) best = Math.min(best, (x2 - pv.x) / dx); else if (dx < -1e-6) best = Math.min(best, (x1 - pv.x) / dx);
-      if (dz > 1e-6) best = Math.min(best, (z2 - pv.z) / dz); else if (dz < -1e-6) best = Math.min(best, (z1 - pv.z) / dz);
-    }
-    for (const w of F.camWalls) {
-      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, len = Math.hypot(ex, ez); if (len < 1e-4) continue;
-      const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
-      const ax = w.x1 - pv.x, az = w.z1 - pv.z;
-      const t = (ax * ez - az * ex) / den;                // distance along the arm
-      if (t <= 0 || t > best + M * 3) continue;
-      const u = (ax * dz - az * dx) / den;                // position along the wall (0..1)
-      const pad = 0.25 / len;
-      if (u < -pad || u > 1 + pad) continue;
-      const yy = pv.y + (cy - pv.y) * (t / Math.max(0.01, hd));   // height where the arm crosses
-      let y0 = w.y0;
-      // a doorway is open air under its lintel: the lens trails you through it while you're
-      // passing (framing choices never aim through one); a few steps on, it re-frames in your room
-      if (w.door && !Game._strictDoors && Game.nearDoor(pv, w)) y0 = w.lintel - 0.1;
-      if (yy < y0 - 0.15 || yy > w.y1 + 0.15) continue;
-      const sin = Math.abs(den) / len;                     // grazing walls need more backing-off
-      best = Math.min(best, t - M / Math.max(0.3, sin));
-    }
-    return Math.max(0.25, Math.min(hd, best));
-  },
-  /* the yaw near `want` with the most breathing room behind the visitor */
-  bestYaw(pivot, want, pitch, dist, range = 1.6, steps = 16) {
-    let best = want, bs = -1e9;
-    Game._strictDoors = true;              // framing choices never aim through a doorway
-    for (let i = 0; i <= steps; i++) {
-      const off = -range + (2 * range * i) / steps;
-      const a = Game.armSolve(pivot, want + off, pitch, dist);
-      const sc = Math.min(a.free, a.hd) / a.hd - Math.abs(off) * 0.16;
-      if (sc > bs) { bs = sc; best = want + off; }
-    }
-    Game._strictDoors = false;
-    return best;
-  },
-  /* never let the lens sit inside a wall's clearance (slides along instead) */
-  armPush(pos) {
-    const F = Game.F; if (!F) return pos;
-    const M = 0.36;
-    for (let k = 0; k < 2; k++) for (const w of F.camWalls) {
-      if (w.door || pos.y < w.y0 - 0.1 || pos.y > w.y1 + 0.1) continue;
-      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, l2 = ex * ex + ez * ez; if (l2 < 1e-8) continue;
-      const u = U.clamp(((pos.x - w.x1) * ex + (pos.z - w.z1) * ez) / l2, 0, 1);
-      const qx = w.x1 + ex * u, qz = w.z1 + ez * u, ddx = pos.x - qx, ddz = pos.z - qz, d = Math.hypot(ddx, ddz);
-      if (d < M && d > 1e-5) { pos.x = qx + ddx / d * M; pos.z = qz + ddz / d * M; }
-    }
-    return pos;
-  },
-  /* a camera pose that respects the arm (used by cinematics that land on the follow view) */
-  safePose(pivot, yaw, pitch, dist) {
-    const a = Game.armSolve(pivot, yaw, pitch, dist);
-    return Game.armPush(new THREE.Vector3(pivot.x + a.dx * a.free, a.y, pivot.z + a.dz * a.free));
-  },
-  /* clamp an arbitrary cinematic camera position into the room the subject is in */
-  safeShot(subject, pos) {
-    const F = Game.F; if (!F || F.idx === "P") return pos;
-    const dx = pos.x - subject.x, dz = pos.z - subject.z, hd = Math.hypot(dx, dz) || 0.001;
-    const y = Math.min(Game.camCeil(F), pos.y);
-    const free = Game.armFree(subject, dx / hd, dz / hd, hd, y);
-    return Game.armPush(new THREE.Vector3(subject.x + dx / hd * free, y, subject.z + dz / hd * free));
-  },
-  followPose() {
-    const c = Game.cam, look = Game.pivotFor(Game.player);
-    return { pos: Game.safePose(look, c.tYaw, c.tPitch, c.tDist), look };
-  },
-
-  snapCamera() {
-    const c = Game.cam;
-    c.yaw = c.tYaw; c.pitch = c.tPitch; c.dist = c.tDist;
-    c.sq = 0; c.still = 0;
-    const f = Game.followPose();
-    c.target.copy(f.look);
-    if (c.tv) c.tv.set(0, 0, 0); c.pace = 0;
-    const a = Game.armSolve(f.look, c.yaw, c.pitch, c.dist);
-    c.arm = a.free; c.armY = a.y;
-    Game.camera.position.copy(f.pos);
-    Game.camera.lookAt(f.look);
-  },
-
-  setView(yaw, pitch, dist) {
-    const c = Game.cam;
-    if (yaw !== undefined) c.tYaw = yaw;
-    if (pitch !== undefined) c.tPitch = pitch;
-    if (dist !== undefined) c.tDist = dist;
-    Game.snapCamera();
-  },
-
-  updateCamera(dt) {
-    const cam = Game.camera, c = Game.cam;
-    if (c.mode === "cine" || c.mode === "focus") {
-      cam.position.copy(Game.rig.pos);
-      cam.lookAt(Game.rig.look);
-      Game.eye.position.set(cam.position.x, cam.position.y + 0.55, cam.position.z); Game.eye.intensity = c.mode === "cine" ? 2.6 : 0;
-    } else {
-      Game.eye.intensity = 0;
-      // smooth the orbit parameters (not the position) → turns swing around you, never cut across
-      let dy = c.tYaw - c.yaw;
-      while (dy > Math.PI) { dy -= Math.PI * 2; c.yaw += Math.PI * 2; }
-      while (dy < -Math.PI) { dy += Math.PI * 2; c.yaw -= Math.PI * 2; }
-      c.yaw = U.damp(c.yaw, c.tYaw, 12, dt);
-      c.pitch = U.damp(c.pitch, c.tPitch, 12, dt);
-      // the lens gives you room as you pick up speed (pivotFor already looks a little ahead)
-      const go = Game.player.sitting ? 0 : Game.player.spd || 0; c.pace = U.damp(c.pace || 0, go, 2.4, dt);
-      c.dist = U.damp(c.dist, c.tDist + c.pace * 0.13, 6, dt);
-      const fov = Game.fovFor(Game.floorIndex === "P" ? 48 : 54) + (Game.calm ? 0 : c.pace * 0.9); if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
-      const piv = Game.pivotFor(Game.player);
-      // a second-order spring: the lens eases into motion and out of it. Small fixed steps feel the same at any frame rate
-      const tv = c.tv || (c.tv = new THREE.Vector3()), sk = 58, sc = 2 * Math.sqrt(sk), n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, gx = piv.x, gz = piv.z;
-      for (let i = 0; i < n; i++) {
-        tv.x += (sk * (gx - c.target.x) - sc * tv.x) * h; c.target.x += tv.x * h;
-        tv.y += (sk * (piv.y - c.target.y) - sc * tv.y) * h; c.target.y += tv.y * h;
-        tv.z += (sk * (gz - c.target.z) - sc * tv.z) * h; c.target.z += tv.z * h;
-      }
-      // whiskers: when the arm is squeezed and you're not steering, swing toward open space
-      if (!c.drag && Game.touch.lookId < 0 && Game.time - c.manualT > 1.2 && Game.time - (c.whiskT || 0) > 0.25) {
-        c.whiskT = Game.time;
-        const now = Game.armSolve(c.target, c.tYaw, c.pitch, c.dist);
-        if (now.free < now.hd * 0.62) {
-          const by = Game.bestYaw(c.target, c.tYaw, c.pitch, c.dist, 0.9, 6);
-          c.whiskYaw = by;
-        } else c.whiskYaw = null;
-      }
-      if (c.drag || Game.touch.lookId >= 0 || Game.time - c.manualT <= 1.2) c.whiskYaw = null;
-      if (c.whiskYaw != null) {
-        let d = c.whiskYaw - c.tYaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-        c.tYaw += d * Math.min(1, dt * 1.6);
-      }
-      // standing still for a moment? the camera breathes: a slow drift, never static
-      const still = Math.hypot(Game.player.vx || 0, Game.player.vz || 0) < 0.1 && !c.drag && Game.time - c.manualT > 3;
-      c.still = still ? Math.min(1, (c.still || 0) + dt * 0.25) : Math.max(0, (c.still || 0) - dt * 1.5);
-      const bt = Game.time, br = c.still * c.still * (3 - 2 * c.still);
-      const yawB = c.yaw + br * (Math.sin(bt * 0.13) * 0.07 + Math.sin(bt * 0.31) * 0.015);
-      const distB = c.dist * (1 - br * (0.06 + Math.sin(bt * 0.19) * 0.03));
-      const a = Game.armSolve(c.target, yawB, c.pitch, distB);
-      // snap in fast when something gets between us, ease back out slowly
-      if (c.arm === undefined) c.arm = a.free;
-      // a big squeeze is a cut (like an edit), a small one a quick dolly; space opening up eases out
-      let cut = false;
-      if (a.free < c.arm - 2.2) { c.arm = a.free; cut = true; }
-      else c.arm = a.free < c.arm ? U.damp(c.arm, a.free, 28, dt) : U.damp(c.arm, a.free, 3.2, dt);
-      // squeezed (a wall close behind you): drop to over-the-shoulder — lens at shoulder height,
-      // nudged to the right, looking past you into the room. Never a bird's-eye of your scalp.
-      const sq = U.clamp((2.4 - c.arm) / 1.8, 0, 1);
-      const sqT = sq * sq * (3 - 2 * sq);
-      c.sq = cut ? sqT : U.damp(c.sq || 0, sqT, 5, dt);              // a cut lands composed, not mid-move
-      const wantY = U.lerp(a.y, Math.min(a.y, c.target.y + 0.55 + c.arm * 0.3), c.sq);
-      c.armY = c.armY === undefined || cut ? wantY : U.damp(c.armY, Math.min(Game.camCeil(Game.F), wantY), 8, dt);
-      if (a.threaded) c.armY = Math.min(c.armY, a.y);          // under a lintel there's no easing: the wall is right there
-      const sh = 0.5 * c.sq;
-      cam.position.set(c.target.x + a.dx * c.arm + a.dz * sh, c.armY, c.target.z + a.dz * c.arm - a.dx * sh);
-      Game.armPush(cam.position);
-      const ahead = 1.7 * c.sq;
-      Game._look = Game._look || new THREE.Vector3();
-      cam.lookAt(Game._look.set(c.target.x - a.dx * ahead, c.target.y - 0.12 * c.sq, c.target.z - a.dz * ahead));
-    }
+  /* what follows the lens around: cutaways, ghosts, lamps, and the sun's shadow box */
+  updateView(dt) {
     Game.updateCutaway(dt);
     Game.updateOccluders(dt);
     Game.updateLights(dt);
@@ -1008,9 +795,9 @@ const Game = {
     const F = Game.F, pool = Game.lightPool && Game.lightPool.filter((s) => s.l.visible);
     if (!F || !pool) return;
     const A = F.lightAnchors || [];
-    const cam = Game.camera.position, tg = Game.cam.mode === "follow" ? Game.cam.target : (Game.rig ? Game.rig.look : Game.cam.target);
+    const cam = Game.camera.position, tg = Game.cam.mode !== "cine" ? Game.cam.target : (Game.rig ? Game.rig.look : Game.cam.target);
     // rank by where you stand, not where you look: turning the camera must not re-light the room
-    const pl = Game.player, own = Game.cam.mode === "follow" && pl, fx = own ? pl.x : tg.x + (tg.x - cam.x) * 0.25, fz = own ? pl.z : tg.z + (tg.z - cam.z) * 0.25;
+    const pl = Game.player, own = Game.cam.mode !== "cine" && pl, fx = own ? pl.x : tg.x + (tg.x - cam.x) * 0.25, fz = own ? pl.z : tg.z + (tg.z - cam.z) * 0.25;
     const far = (a) => Math.hypot(a.position.x - fx, a.position.z - fz) / Math.max(4, a.distance);
     const ranked = A.slice().sort((p, q) => far(p) - far(q)), cut = ranked[pool.length] ? far(ranked[pool.length]) : 0;
     const want = new Set(ranked.slice(0, pool.length));
@@ -1038,7 +825,7 @@ const Game = {
     const F = Game.F; if (!F) return;
     const occ = Game.occ || (Game.occ = new Map());
     const now = Game.time;
-    if (Game.cam.mode === "follow" && now - (Game._occT || 0) > 0.07) {
+    if (Game.cam.mode !== "cine" && now - (Game._occT || 0) > 0.07) {
       Game._occT = now;
       const want = new Set();
       const cam = Game.camera.position, p = Game.player;
@@ -1135,30 +922,6 @@ const Game = {
     }
   },
 
-  focusOn(pt) {
-    const c = Game.cam;
-    c.mode = "focus";
-    Game.rig.pos.copy(Game.camera.position);
-    Game.rig.look.copy(c.target);
-    const p = Game.player;
-    const dir = new THREE.Vector3(p.x - pt.x, 0, p.z - pt.z).normalize();
-    const to = Game.safeShot(new THREE.Vector3(pt.x + dir.x * 0.45, pt.y || 1.5, pt.z + dir.z * 0.45),
-      new THREE.Vector3(pt.x + dir.x * 4.2, (pt.y || 1.5) + 1.2, pt.z + dir.z * 4.2));
-    gsap.killTweensOf(Game.rig.pos); gsap.killTweensOf(Game.rig.look);
-    gsap.to(Game.rig.pos, { x: to.x, y: to.y, z: to.z, duration: 1.1, ease: "power2.inOut" });
-    gsap.to(Game.rig.look, { x: pt.x, y: pt.y || 1.5, z: pt.z, duration: 1.1, ease: "power2.inOut" });
-  },
-
-  release() {
-    if (Game.cam.mode !== "focus") return;
-    const end = Game.followPose();
-    gsap.killTweensOf(Game.rig.pos); gsap.killTweensOf(Game.rig.look);
-    Game.cam.mode = "cine";
-    gsap.to(Game.rig.pos, { x: end.pos.x, y: end.pos.y, z: end.pos.z, duration: 0.8, ease: "power2.inOut" });
-    gsap.to(Game.rig.look, { x: end.look.x, y: end.look.y, z: end.look.z, duration: 0.8, ease: "power2.inOut", onComplete: () => { Game.snapCamera(); Game.cam.mode = "follow"; } });
-  },
-
-  /* ================= input ================= */
   initInput() {
     window.addEventListener("keydown", (e) => {
       if (UI.isTyping()) return;
@@ -1170,7 +933,7 @@ const Game = {
       if (k === "m") UI.muteToggle();
       if (k === "f") UI.openElevator();
       if (k === "c") { if (Game.floorIndex === 0) ChatBot.toggle(); else Game.guideSay("NOVA's at the front desk on Floor 0 — or press F for the elevator."); }
-      if (k === "Escape") { UI.closeAll(); Game.release(); }
+      if (k === "Escape") { UI.closeAll(); if (Game.player && Game.player.act) Acts.leave(); Game.release(); }
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
     });
     window.addEventListener("keyup", (e) => Game.keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
@@ -1181,7 +944,7 @@ const Game = {
     Game.mouse = new THREE.Vector2();
     cv.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "touch") return;
-      Game.cam.drag = true; Game.cam.dragD = 0; Game.cam.lx = e.clientX; Game.cam.ly = e.clientY;
+      Game.cam.drag = true; Game.cam.dragD = 0; Game.cam.spin = 0; Game.cam.lx = e.clientX; Game.cam.ly = e.clientY;
     });
     window.addEventListener("pointerup", (e) => {
       if (e.pointerType === "touch") return;
@@ -1196,10 +959,10 @@ const Game = {
         Game.cam.lx = e.clientX; Game.cam.ly = e.clientY;
         Game.cam.dragD += Math.abs(dx) + Math.abs(dy);
         if (Game.cam.dragD > 6) {
-          Game.cam.tYaw -= dx * 0.0055;
+          Game.cam.tYaw -= dx * 0.0055; Game.swing(-dx * 0.0055);
           Game.cam.tPitch = U.clamp(Game.cam.tPitch + dy * 0.004, 0.08, 1.2);
           Game.cam.manualT = Game.time;
-          if (Game.cam.mode === "focus") Game.release();
+          if (Game.cam.mode === "shot") Game.release();
           if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.lookAcc += Math.abs(dx) * 0.006; if (Tutorial.lookAcc > 0.8) Tutorial.notify("look"); }
         }
       } else if (e.target === cv) Game.hoverAt(e.clientX, e.clientY);
@@ -1226,7 +989,7 @@ const Game = {
         } else if (T.pinchId < 0) {
           T.pinchId = t.identifier; T.px = t.clientX; T.py = t.clientY; T.moved = 99;
           T.pd = Math.hypot(T.px - T.lx, T.py - T.ly);
-          if (Game.cam.mode === "focus") Game.release();
+          if (Game.cam.mode === "shot") Game.release();
         }
       }
     }, { passive: true });
@@ -1253,8 +1016,8 @@ const Game = {
             T.pd = d;
           } else if (dx !== undefined) {
             T.moved += Math.abs(dx) + Math.abs(dy);
-            if (T.moved > 10 && Game.cam.mode === "focus") Game.release();
-            Game.cam.tYaw -= dx * 0.006;
+            if (T.moved > 10 && Game.cam.mode === "shot") Game.release();
+            Game.cam.tYaw -= dx * 0.006; Game.swing(-dx * 0.006);
             Game.cam.tPitch = U.clamp(Game.cam.tPitch + dy * 0.004, 0.08, 1.2);
             Game.cam.manualT = Game.time;
             if (typeof Tutorial !== "undefined" && Tutorial.active) { Tutorial.lookAcc += (Math.abs(dx) + Math.abs(dy)) * 0.004; if (Tutorial.lookAcc > 0.8) Tutorial.notify("look"); }
@@ -1370,11 +1133,16 @@ const Game = {
       const d = Math.hypot(p.x - it.x, p.z - it.z);
       if (d < it.r && d < bd) { bd = d; best = it; }
     }
-    if (best !== Game.nearInteract) { Game.nearInteract = best; UI.prompt(best ? best.label : null); }
+    // while you're busy the same button gets you out of it; quick actions need no button at all
+    const a = p.act; if (a && a.t0 === undefined) a.t0 = Game.time;
+    const say = a ? (p.sitting ? "Stand up" : Game.time - a.t0 > 7 ? "Step away" : null) : best ? best.label : null;
+    if (best !== Game.nearInteract || say !== Game._said) { Game.nearInteract = best; Game._said = say; UI.prompt(say); }
     Guide.scan();
   },
 
-  tryInteract() { if (Game.nearInteract && Game.state === "play") Game.useInteract(Game.nearInteract); },
+  /* how fast the view is being swung, so letting go can carry it on a little */
+  swing(d) { const c = Game.cam, t = performance.now(), dt = Math.max(4, t - (c.swT || 0)) / 1000; c.swT = t; if (dt > 0.12) { c.spin = 0; return; } c.spin = U.clamp(U.lerp(c.spin || 0, d / dt, 0.35), -2.6, 2.6); },
+  tryInteract() { if (Game.state !== "play") return; if (Game.player.act) { Acts.leave(); return; } if (Game.nearInteract) Game.useInteract(Game.nearInteract); },
 
   /* ================= effects ================= */
   sparkle(x, y, z, color = 0xffd166, n = 14) {
@@ -1419,7 +1187,7 @@ const Game = {
     Game.perf.hold = performance.now() + 14000;
     Game.state = "cinematic";
     Game.loadFloor("P", { yawOffset: 0 });
-    Game.cam.mode = "cine";
+    Game.cam.mode = "cine"; Game.cutTo();
     UI.letterbox(true);
     const rig = Game.rig;
     // one continuous crane move (sky → street → over your shoulder): a single eased curve, so the
@@ -1430,7 +1198,7 @@ const Game = {
     const aim = new THREE.CatmullRomCurve3([V(1.5, 0.1, -3), V(0.6, 6.5, -11), V(0.8, 14, -12), V(0.3, 6, -11), end.look.clone()], false, "centripetal");
     rig.pos.copy(path.getPoint(0)); rig.look.copy(aim.getPoint(0));
     const k = { u: 0 };
-    const tl = gsap.timeline({ onComplete: () => { Game.snapCamera(); Game.cam.mode = "follow"; Game.state = "play"; UI.letterbox(false); done && done(); } });
+    const tl = gsap.timeline({ onComplete: () => { Game.follow(1.2); Game.state = "play"; UI.letterbox(false); done && done(); } });
     tl.to(k, { u: 1, duration: 8.2, ease: "sine.inOut", onUpdate: () => { path.getPoint(k.u, rig.pos); aim.getPoint(k.u, rig.look); } }, 0);
     tl.call(() => UI.title("SPARSH HQ", "a building you can walk through"), null, 0.8);
     // a click or a key hurries it along; reduced motion goes straight to the square
@@ -1441,7 +1209,7 @@ const Game = {
   /* the ending: you walk out into the rain, the lens lets go of you and rises up the tower */
   outroShot() {
     const p = Game.player, rig = Game.rig;
-    Game.cam.mode = "cine";
+    Game.cam.mode = "cine"; Game.cutTo();
     UI.letterbox(true);
     gsap.killTweensOf(rig.pos); gsap.killTweensOf(rig.look);
     p.x = 0; p.z = 9.2; p.ry = 0; p.path = null;

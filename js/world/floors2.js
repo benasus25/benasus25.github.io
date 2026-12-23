@@ -216,7 +216,7 @@ const Props = {
       c.strokeStyle = "#1a1a1a"; c.lineWidth = 2; c.beginPath(); c.moveTo(w * 0.34, h * 0.82); c.bezierCurveTo(w * 0.42, h * 0.76, w * 0.5, h * 0.86, w * 0.6, h * 0.8); c.stroke();
     }, x + nx * 0.04, y, z + nz * 0.04, ry, { lit: true });
     Kit.light(F, x + nx * 0.8, y + 0.8, z + nz * 0.8, 0xffe6c0, 1.2, 3);
-    Kit.hot(F, { x: x + nx * 1.1, z: z + nz * 1.1, y: y + 0.95, r: 1.8, label: "Signed jersey · #7", fn: () => UI.say(CONTENT.texts.jersey) });
+    Kit.hot(F, { x: x + nx * 1.1, z: z + nz * 1.1, y: y + 0.95, r: 1.8, label: "Signed jersey · #7", act: "trace", rig: { x: x + nx * 0.04, y, z: z + nz * 0.04, ry, pts: [[-0.16, -0.42], [-0.08, -0.36], [0, -0.44], [0.1, -0.39]], T: 1.3, heart: true, hold: 0.5 }, fn: () => UI.say(CONTENT.texts.jersey) });
   },
 
   futCard(F, x, y, z, ry) {
@@ -363,38 +363,34 @@ Floors.f7 = function (F) {
   Props.rail(F, 2.5, 13.6, 11.5, 13.6); Props.rail(F, 2.5, 10.2, 2.5, 13.6); Props.rail(F, 11.5, 10.2, 11.5, 13.6);
   Kit.plant(F, 3.4, 12.8, { kind: "palm", s: 1.1, pot: "black", interact: false });
   P(F, "loungeChairRelax", 9.6, 12.2, Math.PI * 0.85, { tint: { carpet: 0xe8e2d4, wood: 0x3a2416 } });
-  Kit.hot(F, { x: 7, z: 12.2, y: 2.2, r: 2.4, label: "Breathe. It's raining.", fn: () => UI.say("The city hums below. Rain on your shoulders. Every goal on the board started as a night like this.") });
+  Kit.hot(F, { x: 7, z: 12.2, y: 2.2, r: 2.4, label: "Breathe. It's raining.", act: "rail", rig: { spot: { x: 7, z: 13.14, ry: 0 }, h: 1.1, reach: 0.44, cam: [2.5, 1.95, -2.35] }, fn: () => UI.say("The city hums below. Rain on your shoulders. Every goal on the board started as a night like this.") });
 
   // the founder's desk
   Kit.rug(F, 0, -4.6, 7.2, 5.2, 0, { kind: "border", colors: [0x1c2230, 0xd9a441, 0x2a3040] });
   Kit.desk(F, 0, -5.4, Math.PI, { style: "exec", w: 2.4, d: 1.0, monitors: 2, lamp: "banker", screens: ["code", "dash"], clutter: false });
-  Kit.chair(F, 0, -6.3, Math.PI, { style: "exec", color: 0x1c120c });
+  const throne = Dress.deskChair(F, 0, -6.17, 0);
   const plate = Kit.poster(F, 0.9, 0.16, (c, w, h) => {
     const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, "#8a6a26"); g.addColorStop(0.5, "#f0cc70"); g.addColorStop(1, "#8a6a26");
     c.fillStyle = g; c.fillRect(0, 0, w, h);
-    c.fillStyle = "#241c08"; c.font = `800 ${h * 0.5}px ${Kit.FONT}`; c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillStyle = "#241c08"; let f = h * 0.5; do { c.font = `800 ${f}px ${Kit.FONT}`; f -= 1; } while (c.measureText("SPARSH SINHA · FOUNDER").width > w * 0.9); c.textAlign = "center"; c.textBaseline = "middle";
     c.fillText("SPARSH SINHA · FOUNDER", w / 2, h / 2);
   }, 0, 0.84, -4.88, 0, { lit: true, decor: false });
   Kit.B(F.group, 0.2, 0.1, 0.2, Kit.metal(0xc9ccd4, 0.2), 0.9, 0.82, -5.6, { r: 0.02 });
   Kit.mug(F.group, -0.9, 0.765, -5.2, 0xf4f1ea);
   Kit.duck(F.group, -0.6, 0.765, -5.7, 0.8);
-  sitSpot(F, 0, -6.3, 0, "Sit in the founder's chair", 0.44);
-  Kit.hot(F, { x: 0.4, z: -4.2, y: 1.8, r: 1.8, label: "The mechanical keyboard", fn: () => { let i = 0; const iv = setInterval(() => { AudioSys.sfx("type"); if (++i > 12) clearInterval(iv); }, 75); UI.say("Lubed switches. The rain provides the backing track. This is where ‘next’ gets typed."); } });
+  const desk = { chair: throne, pull: 0.5, via: [[0.08, 1.0]], shot: { k: 1.2, d: 3.0, y: 1.0, h: 1.6 } };
+  sitSpot(F, 0, -6.15, 0, "Sit in the founder's chair", 0.465, desk);
+  Kit.hot(F, { x: 0, z: -4.3, y: 1.8, r: 1.5, label: "The mechanical keyboard", act: "type", rig: Object.assign({ x: 0, z: -6.15, ry: 0, y: 0.465, keys: { x: 0, y: 0.782, z: -5.52 } }, desk), say: () => UI.say("Lubed switches. The rain provides the backing track. This is where ‘next’ gets typed."), fn: () => {} });
   Kit.pendant(F, -0.6, -5.2, { h: 3.9, drop: 1.4, style: "globe", light: true, intensity: 1.4, color: 0xffd8a0 });
   Kit.pendant(F, 0.6, -5.2, { h: 3.9, drop: 1.6, style: "globe", color: 0xffd8a0 });
   // the Madrid wall (west)
-  Props.futCard(F, -13.84, 1.85, -1.6, HP);
+  Dress.futCard(F, -13.0, 1.5, -1.6, HP);
   Props.jersey(F, -13.84, 1.85, 1.6, HP);
-  Kit.frameArt(F, 0.8, 0.55, (c, w, h) => {
-    c.fillStyle = "#f4f0e6"; c.fillRect(0, 0, w, h);
-    c.fillStyle = "#241c10"; c.textAlign = "center";
-    c.font = `700 ${h * 0.16}px ${Kit.FONT}`; c.fillText("SPARSH SINHA", w / 2, h * 0.42);
-    c.font = `500 ${h * 0.11}px ${Kit.FONT}`; c.fillStyle = "#8a6a26"; c.fillText("CEO OF MY LIFE", w / 2, h * 0.62);
-    c.font = `400 ${h * 0.085}px ${Kit.FONT}`; c.fillStyle = "#6a665a"; c.fillText("(HR approved this reluctantly)", w / 2, h * 0.82);
-  }, -13.84, 1.7, 4.2, HP, { frame: Kit.gold() });
-  Kit.hot(F, { x: -12.9, z: 4.2, y: 2.4, r: 1.6, label: "A framed business card", fn: () => UI.say(CONTENT.texts.ceoCard) });
+  Dress.ceoCard(F, -13.88, 1.62, 4.2, HP);
   Kit.trophy(F, -12.8, 6.4, { scale: 1.2, label: "La Decimocuarta (replica)", story: CONTENT.texts.trophy14 });
   Kit.trophy(F, -12.8, 8.2, { scale: 0.85, label: "The Shipping Award", story: "For services to production. The pager was quiet for a whole quarter." });
+  const TACT = { u: 0, t: 0, pts: [[-0.34, -0.5], [-0.17, -0.2], [0.05, -0.42], [0.24, -0.06], [0.46, -0.26]] };      // out from the back, through the broker, in behind
+  F.dynamic.push({ update(dt) { if (TACT.t) { TACT.t += dt; if (TACT.t > 6) TACT.t = TACT.u = 0; } } });
   Kit.screen(F, 2.1, 1.4, (c, w, h, t) => {
     t = t || 0; c.fillStyle = "#0e3a1e"; c.fillRect(0, 0, w, h);
     c.strokeStyle = "rgba(255,255,255,0.65)"; c.lineWidth = 2; c.strokeRect(w * 0.05, h * 0.08, w * 0.9, h * 0.84);
@@ -407,8 +403,11 @@ Floors.f7 = function (F) {
       c.fillStyle = i === 4 ? "#ffd166" : "#e8ecf4"; c.beginPath(); c.arc(px, py, 7, 0, Math.PI * 2); c.fill();
       c.font = `500 ${h * 0.05}px ${Kit.FONT}`; c.textAlign = "center"; c.fillText(n, px, py + 18);
     });
-  }, -13.84, 1.85, -4.6, HP, { fps: 3, px: 448, glow: 1.05 });
-  Kit.hot(F, { x: -12.7, z: -4.6, y: 3.0, r: 1.9, label: "The tactics board", fn: () => UI.say(CONTENT.texts.tactics) });
+    if (TACT.u > 0) {      // the move your finger draws
+      const P = TACT.pts.map(([u, v]) => [w * (0.5 + u / 2.1), h * (0.5 - v / 1.4)]), n = P.length - 1, f = TACT.u * n; c.globalAlpha = 1 - U.clamp(TACT.t - 5, 0, 1); c.strokeStyle = "#ffd166"; c.lineWidth = 5; c.lineCap = c.lineJoin = "round"; c.beginPath(); c.moveTo(...P[0]); let q = P[0]; for (let i = 0; i < n && i < f; i++) { const k = Math.min(1, f - i); q = [U.lerp(P[i][0], P[i + 1][0], k), U.lerp(P[i][1], P[i + 1][1], k)]; c.lineTo(...q); } c.stroke(); c.fillStyle = "#fff"; c.beginPath(); c.arc(q[0], q[1], 8, 0, 7); c.fill(); c.globalAlpha = 1;
+    }
+  }, -13.84, 1.85, -4.6, HP, { fps: 14, px: 448, glow: 1.05 });
+  Kit.hot(F, { x: -12.7, z: -4.6, y: 3.0, r: 1.9, label: "The tactics board", act: "trace", rig: { x: -13.84, y: 1.85, z: -4.6, ry: HP, pts: TACT.pts, T: 2.4, dist: 2.7, d: 0.5, side: -0.06, on: (u) => { TACT.u = u; TACT.t = 0; }, end: () => { TACT.t = 1e-3; } }, fn: () => UI.say(CONTENT.texts.tactics) });
   // goals board (freestanding, facing the desk)
   const gb = Kit.grp(F, 6.4, -6.8, -0.5);
   Kit.B(gb, 0.1, 1.0, 0.1, Kit.M(0x1a120c), -1.1, 0.5, 0, { r: 0.02 }); Kit.B(gb, 0.1, 1.0, 0.1, Kit.M(0x1a120c), 1.1, 0.5, 0, { r: 0.02 });
@@ -420,12 +419,12 @@ Floors.f7 = function (F) {
   P(F, "tableCoffeeGlass", -5.2, 4.8, 0, { tint: { metal: 0xd9a441 } });
   P(F, "loungeDesignChair", -2.4, 4.6, -HP, { tint: { carpet: 0x7a2a20, metal: 0xd9a441 } });
   Kit.floorLamp(F, -8.4, 7.8, { intensity: 1.2 });
-  sitSpot(F, -5.0, 6.6, Math.PI, "Sit with the skyline");
+  sitSpot(F, -5.75, 6.58, Math.PI, "Sit with the skyline", 0.42);
   Kit.chessTable(F, -1.6, 7.6);
   Kit.coffeeBar(F, 13.3, -2.4, -HP, { w: 2.2, machine: 0x1d1e22 });
   P(F, "bookcaseOpenLow", -9.6, -9.5, 0, { tint: { wood: 0x2a1a10 } });
   P(F, "bookcaseOpenLow", -8.8, -9.5, 0, { tint: { wood: 0x2a1a10 } });
-  Kit.plant(F, 13.2, -9.2, { kind: "fiddle", s: 1.3, pot: "black" });
+  Kit.plant(F, 13.4, -5.6, { kind: "fiddle", s: 1.3, pot: "black" });
   Kit.plant(F, -8.8, -9.2, { kind: "monstera", s: 1.2, pot: "brass", interact: false });
   Kit.plant(F, 13.2, 9.2, { kind: "snake", s: 1.2, pot: "black", interact: false });
   Kit.football(F, 3.6, 3.4);

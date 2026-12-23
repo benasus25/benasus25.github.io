@@ -73,7 +73,7 @@
         splash.remove(); AudioSys.init(); Game.state = "play"; Game.guide.met = true;
         window.T = {
           go(f, x, z, ry, yaw, pitch, dist) {
-            gsap.globalTimeline.clear(); UI.letterbox(false); Game.cam.mode = "follow"; Game.state = "play";
+            gsap.globalTimeline.clear(); UI.letterbox(false); Game.cam.mode = "follow"; Game.cutTo(); Game.state = "play";
             Game.loadFloor(f, x === undefined ? undefined : { spawn: { x, z, ry } });
             ChatBot.close(); UI.closeAll();
             Game.setView(yaw, pitch, dist);

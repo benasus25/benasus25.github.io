@@ -498,6 +498,7 @@ const Kit = {
   },
 
   /* glass partition with frosted band, slim frames and optional sliding door gaps */
+  /* a glazed partition: you can't walk through it, but the lens glides past (it's glass) */
   glassRun(F, x1, z1, x2, z2, o = {}) {
     const h = o.h && o.h < 2.6 ? o.h : Math.max(o.h || 0, F.ceilH), len = Math.hypot(x2 - x1, z2 - z1);
     const ux = (x2 - x1) / len, uz = (z2 - z1) / len, ry = -Math.atan2(uz, ux);
@@ -525,7 +526,6 @@ const Kit = {
         Kit.B(g, 0.035, h, 0.05, fm, x1 + ux * f, h / 2, z1 + uz * f, { ry, r: 0.008, cast: false });
       }
       Kit.collide(F, cx, cz, L, 0.22, ry, { aoK: 0.35 });
-      Kit.camWall(F, x1 + ux * s, z1 + uz * s, x1 + ux * e, z1 + uz * e, 0, h);
     }
     for (const [gs, ge, style] of gaps) {
       const cx = x1 + ux * (gs + ge) / 2, cz = z1 + uz * (gs + ge) / 2;
@@ -535,7 +535,6 @@ const Kit = {
         top.position.set(cx, 2.45 + (h - 2.45) / 2, cz); top.rotation.y = ry; g.add(top);
       }
       if (style !== "open") Kit.door(F, g, cx, cz, ry, ge - gs, 2.4, "slide");
-      Kit.camWall(F, x1 + ux * gs, z1 + uz * gs, x1 + ux * ge, z1 + uz * ge, 0, h, 2.4);
     }
     F.cut.push({ g, x1, z1, x2, z2, h, decor: [], k: 1, solid: true });
     return g;
@@ -1065,18 +1064,35 @@ const Kit = {
     return g;
   },
 
-  /* an openable book: pulled out, gold-rimmed, gently glowing */
+  /* one box for every book: spine, both covers and the page edges all come from one small picture */
+  bookGeo() {
+    if (Kit._bookGeo) return Kit._bookGeo;
+    const g = new THREE.BoxGeometry(0.055, 0.3, 0.22), uv = g.attributes.uv, at = [[0.2, 0.86], [0.2, 0.86], [0.9, 0.98], [0.9, 0.98], [0.005, 0.175], [0.9, 0.98]];
+    for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const k = f * 4 + i, [a, b] = at[f]; uv.setX(k, a + (b - a) * uv.getX(k)); }
+    return (Kit._bookGeo = g);
+  },
+  bookTex(book, color) {
+    return Kit.canvasTex(256, 224, (c, w, h) => {
+      const k = new THREE.Color(color), hsl = {}; k.getHSL(hsl); k.setHSL(hsl.h, Math.min(0.55, hsl.s * 0.6), 0.2 + (book.title.length % 5) * 0.022); const base = "#" + k.getHexString(), gold = "#d9b36a", sx = w * 0.18, cx = w * 0.19, cw = w * 0.68;
+      c.fillStyle = base; c.fillRect(0, 0, w * 0.88, h); for (let i = 0; i < 900; i++) { c.fillStyle = i % 2 ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.06)"; c.fillRect(Math.random() * w * 0.88, Math.random() * h, 2, 1); }
+      c.fillStyle = "#e9dfc6"; c.fillRect(w * 0.88, 0, w * 0.12, h); c.fillStyle = "rgba(120,95,60,0.28)"; for (let x = w * 0.89; x < w; x += 2.4) c.fillRect(x, 0, 0.8, h);
+      const fit = (t, max, size, wt) => { do { c.font = `${wt || 700} ${size}px Georgia, "Times New Roman", serif`; size -= 1; } while (size > 8 && c.measureText(t).width > max); };
+      c.fillStyle = gold; for (const y of [0.05, 0.075, 0.915, 0.94]) c.fillRect(0, h * y, sx, 2); c.save(); c.translate(sx / 2, h / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "middle"; fit(book.title, h * 0.78, 24); c.fillText(book.title, 0, 1); c.restore();
+      c.strokeStyle = gold; c.lineWidth = 1.5; c.strokeRect(cx + 9, 9, cw - 18, h - 18); c.textAlign = "center"; c.textBaseline = "middle"; const words = book.title.split(/[ -]/), L = [""]; for (const t of words) { if ((L[L.length - 1] + " " + t).trim().length > 13 && L[L.length - 1]) L.push(t); else L[L.length - 1] = (L[L.length - 1] + " " + t).trim(); }
+      const long = L.reduce((a, b) => (b.length > a.length ? b : a)); fit(long, cw - 34, L.length > 3 ? 21 : 26); const lh = L.length > 3 ? 24 : 30; L.forEach((t, i) => c.fillText(t, cx + cw / 2, h * 0.4 + (i - (L.length - 1) / 2) * lh)); const by = book.author || book.cat || ""; fit(by, cw - 40, 14, 400); c.fillText(by, cx + cw / 2, h * 0.84);
+    });
+  },
+
+  /* an openable book, standing a little proud of its neighbours */
   book(F, parent, lx, ly, lz, book, color = 0x8c2f2f) {
     const g = new THREE.Group(); g.position.set(lx, ly, lz); parent.add(g);
-    Kit.B(g, 0.055, 0.3, 0.22, Kit.M(color, { rough: 0.55, emissive: color, ei: 0.18 }), 0, 0.15, 0.06, { r: 0.006 });
-    Kit.B(g, 0.057, 0.02, 0.222, Kit.G(0xffd98a, 1.2), 0, 0.23, 0.06, { r: 0.004, cast: false });
-    Kit.B(g, 0.057, 0.02, 0.222, Kit.G(0xffd98a, 1.2), 0, 0.07, 0.06, { r: 0.004, cast: false });
+    const m = new THREE.Mesh(Kit.bookGeo(), new THREE.MeshStandardMaterial({ map: Kit.bookTex(book, color), roughness: 0.62, metalness: 0.02 })); m.position.set(0, 0.15, 0.06); m.castShadow = m.receiveShadow = true; g.add(m);
     const wp = new THREE.Vector3(); g.updateWorldMatrix(true, false); g.getWorldPosition(wp);
     // marker sits a little in front of the shelf so it's reachable
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()));
-    Kit.hot(F, { x: wp.x + fwd.x * 0.5, z: wp.z + fwd.z * 0.5, y: wp.y + 0.55, r: 1.5, label: `Open “${book.title}”`, node: g, ref: book.repo || book, fn: () => { AudioSys.sfx("open"); UI.openBook(book); } });
+    Kit.hot(F, { x: wp.x + fwd.x * 0.5, z: wp.z + fwd.z * 0.5, y: wp.y + 0.55, r: 1.5, label: `Open “${book.title}”`, node: g, ref: book.repo || book, act: "book", rig: { g, fwd, at: wp }, fn: () => { AudioSys.sfx("open"); UI.openBook(book); } });
     const seed = lx * 7 + ly * 3;
-    F.dynamic.push({ update(dt, t) { g.position.z = lz + 0.03 + Math.sin(t * 1.6 + seed) * 0.015; } });
+    F.dynamic.push({ update(dt, t) { if (!g.userData.busy) g.position.z = lz + 0.03 + Math.sin(t * 1.6 + seed) * 0.015; } });
     return g;
   },
 
@@ -1105,6 +1121,8 @@ const Kit = {
   },
 
   /* ---------- appliances ---------- */
+  /* a soft wisp, shared by everything that steams */
+  puffTex() { return Kit._puff || (Kit._puff = Kit.canvasTex(128, 128, (c) => { for (let i = 0; i < 26; i++) { const a = i * 2.4, r = Math.sqrt(i / 26) * 34, x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r, q = c.createRadialGradient(x, y, 0, x, y, 30); q.addColorStop(0, "rgba(255,255,255,0.13)"); q.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = q; c.fillRect(0, 0, 128, 128); } })); },
   coffeeBar(F, x, z, ry = 0, o = {}) {
     const g = Kit.grp(F, x, z, ry);
     const w = o.w || 2.2;
@@ -1119,11 +1137,13 @@ const Kit = {
     Kit.B(em, 0.6, 0.42, 0.42, o.machine ? Kit.M(o.machine, { rough: 0.3, env: 1.4 }) : Kit.M(0x9a2f2f, { rough: 0.25, env: 1.4 }), 0, 0.21, 0, { r: 0.05 });
     Kit.B(em, 0.62, 0.05, 0.44, chrome, 0, 0.44, 0, { r: 0.02 });
     Kit.B(em, 0.5, 0.03, 0.2, chrome, 0, 0.02, 0.2, { r: 0.01 });
+    const cups = [];
     for (const s of [-1, 1]) {
       Kit.C(em, 0.035, 0.035, 0.06, chrome, s * 0.14, 0.24, 0.23, { seg: 12 });
       Kit.B(em, 0.03, 0.02, 0.16, Kit.M(0x111111), s * 0.14, 0.2, 0.3, { r: 0.008 });
-      Kit.mug(em, s * 0.14, 0.035, 0.22, 0xf4f1ea);
+      const cup = new THREE.Group(); cup.position.set(s * 0.14, 0.035, 0.22); em.add(cup); Kit.mug(cup, 0, 0, 0, 0xf4f1ea); cup.rotation.y = -0.9; cups.push(cup);
     }
+    const jets = [-0.012, 0.012].map((q) => { const m = Kit.C(em, 0.0028, 0.0022, 0.07, Kit.M(0x3b2010, { rough: 0.15 }), 0.14 + q, 0.16, 0.22, { seg: 8, cast: false }); m.visible = true; m.scale.set(0.001, 0.001, 0.001); return m; }), brew = cups[1].children[1]; let jet = 0, fill = 1;
     Kit.S(em, 0.035, chrome, 0.23, 0.33, 0.21, { cast: false });
     Kit.C(em, 0.004, 0.004, 0.2, chrome, 0.26, 0.25, 0.22, { rz: 0.4, seg: 5, cast: false });
     // grinder + cups tower
@@ -1131,17 +1151,16 @@ const Kit = {
     Kit.L(g, [[0.03, 0], [0.1, 0.02], [0.12, 0.16], [0.03, 0.16]], Kit.M(0xf4f1ea, { opacity: 0.55, rough: 0.1 }), -w / 2 + 1.05, 1.17, -0.1, { seg: 16, cast: false });
     for (let i = 0; i < 4; i++) Kit.mug(g, w / 2 - 0.4 + (i % 2) * 0.1, 0.95 + Math.floor(i / 2) * 0.1, -0.12, 0xf4f1ea);
     // steam
-    const smat = new THREE.SpriteMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
-    const steam = new THREE.Sprite(smat); steam.scale.set(0.25, 0.4, 1); em.add(steam);
+    const puffs = [0, 0.33, 0.66].map((o) => { const m = new THREE.SpriteMaterial({ map: Kit.puffTex(), color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, rotation: o * 9 }), s = new THREE.Sprite(m); em.add(s); return { s, m, o }; });
     const st = { burst: 0 };
     F.dynamic.push({ update(dt, t) {
-      const p = (t * 0.45 + x) % 1;
       st.burst = Math.max(0, st.burst - dt * 0.5);
-      smat.opacity = (p < 0.55 ? 0.18 * Math.sin(p / 0.55 * Math.PI) : 0) + st.burst * 0.35;
-      steam.position.set(0.14, 0.45 + p * 0.4, 0.22);
+      if (jet > 0) { jet = Math.max(0, jet - dt); fill = Math.min(1, fill + dt / 1.7); const k = Math.min(1, jet * 8, (1.7 - jet) * 6 + 0.05); for (const j of jets) j.scale.set(k, 1, k); if (!jet) for (const j of jets) j.scale.setScalar(0.001); }
+      brew.position.y = 0.022 + 0.068 * fill; brew.scale.setScalar(0.9 + 0.1 * fill);
+      for (const u of puffs) { const p = (t * 0.32 + x + u.o) % 1, k = 0.1 + p * 0.26; u.m.opacity = Math.sin(p * Math.PI) * (0.05 + st.burst * 0.2); u.m.rotation = u.o * 9 + p * 1.4; u.s.position.set(0.14 + Math.sin(p * 5 + u.o * 8) * 0.03, 0.12 + p * 0.55, 0.25); u.s.scale.set(k, k * 1.25, 1); }
     }});
     Kit.colLocal(F, g, 0, 0, w + 0.1, 0.7);
-    Kit.hot(F, { x, z, y: 1.7, r: 1.8, label: o.label || "Make a coffee", node: em, fn: () => { st.burst = 1; AudioSys.sfx("coffee"); UI.say(U.pick(CONTENT.texts.coffee)); } });
+    Kit.hot(F, { x, z, y: 1.7, r: 1.8, label: o.label || "Make a coffee", node: em, act: "coffee", rig: { g, em, cup: cups[1], x: -w / 2 + 0.7, spot: { x: x + Math.cos(ry) * (-w / 2 + 0.6) + Math.sin(ry) * 0.68, z: z - Math.sin(ry) * (-w / 2 + 0.6) + Math.cos(ry) * 0.68, ry: U.wrap(ry + Math.PI) }, pour: (s) => { jet = s; fill = 0; st.burst = 1; }, fill: (k) => { fill = k; } }, fn: () => UI.say(U.pick(CONTENT.texts.coffee)) });
     return g;
   },
 
@@ -1312,7 +1331,7 @@ const Kit = {
       l.intensity = Kit.LK * (2.0 + Math.sin(t * 11) * 0.3 + Math.sin(t * 7.3) * 0.2);
     }});
     Kit.colLocal(F, g, 0, 0, 2.7, 0.7);
-    Kit.hot(F, { x: x + Math.sin(ry) * 1.3, z: z + Math.cos(ry) * 1.3, y: 1.9, r: 1.9, label: o.label || "Warm your hands", fn: () => UI.say(o.line || "The fire crackles. Somewhere, a log rotates. (Log rotation: important.)") });
+    Kit.hot(F, { x: x + Math.sin(ry) * 1.3, z: z + Math.cos(ry) * 1.3, y: 1.9, r: 1.9, label: o.label || "Warm your hands", act: "warm", rig: { x, z, spot: { x: x + Math.sin(ry) * 1.12, z: z + Math.cos(ry) * 1.12, ry: U.wrap(ry + Math.PI) } }, fn: () => UI.say(o.line || "The fire crackles. Somewhere, a log rotates. (Log rotation: important.)") });
     return g;
   },
 
@@ -1325,7 +1344,7 @@ const Kit = {
     Kit.C(g, 0.1, 0.105, 0.018, Kit.M(0x1a1612, { rough: 0.4 }), 0, -0.009, 0, { seg: 20 });
     let dingT = -1;
     F.dynamic.push({ update(dt) { if (dingT >= 0) { dingT += dt; const s = 1 + Math.sin(dingT * 32) * 0.08 * Math.max(0, 1 - dingT); g.scale.set(s, 1 / s, s); if (dingT > 1) dingT = -1; } } });
-    Kit.hot(F, { x, z, y: y + 0.45, r: 1.9, label: "Ring the bell", node: g, fn: () => { dingT = 0; AudioSys.sfx("chime"); UI.say(U.pick(CONTENT.texts.bell)); Game.event("bell"); } });
+    Kit.hot(F, { x, z, y: y + 0.45, r: 1.9, label: "Ring the bell", node: g, act: "bell", rig: { g, ding: () => { dingT = 0; }, spot: { x: x - 0.14, z: z + 0.62, ry: Math.PI } }, fn: () => { AudioSys.sfx("chime"); UI.say(U.pick(CONTENT.texts.bell)); Game.event("bell"); } });
   },
 
   elevator(F, x, z, ry) {

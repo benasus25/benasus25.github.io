@@ -55,7 +55,7 @@
       const m = Game.calm ? 0 : st.hum; cab.position.set(m * Math.sin(t * 41) * 0.0012, m * Math.sin(t * 57) * 0.0022, 0); sweep.material.opacity = m * 0.9; sweep.position.y = 1.1 + st.dir * -1 * (((t * 1.9) % 1) * 3 - 1.5);
       call.material = st.force !== null || near < 1.25 ? Lift.on || (Lift.on = Kit.G(0xffa53a, 4)) : Lift.off || (Lift.off = Kit.G(0xffc070, 0.9));
     } });
-    Kit.hot(F, { x: fx, z: fz, y: 1.95, r: 1.9, label: "Lift — choose a floor", press: true, focus: null, fn: () => UI.openElevator() });
+    Kit.hot(F, { x: fx, z: fz, y: 1.95, r: 1.9, label: "Lift — choose a floor", press: true, focus: null, act: "lift", rig: { x, z, spot: { x: L(OPEN / 2 + 0.16, 0)[0] + Math.sin(ry) * (ZD + 0.66), z: L(OPEN / 2 + 0.16, 0)[1] + Math.cos(ry) * (ZD + 0.66), ry: U.wrap(ry + Math.PI) }, button: new THREE.Vector3(L(OPEN / 2 + 0.28, ZD + 0.146)[0], 1.17, L(OPEN / 2 + 0.28, ZD + 0.146)[1]) }, fn: () => UI.openElevator() });
     F.elevator = { x, z, ry, st, L, front: [fx, fz], spawn: { x: x + Math.sin(ry) * (ZD + 2.6), z: z + Math.cos(ry) * (ZD + 2.6), ry } };
     const cs = [L(-W / 2, Z0), L(W / 2, Z0), L(W / 2, ZD + 0.12), L(-W / 2, ZD + 0.12)]; for (let i = 0; i < 4; i++) Kit.camWall(F, ...cs[i], ...cs[(i + 1) % 4], 0, H);
     return g;
@@ -67,20 +67,20 @@
     go(p, tl, x, z, dur, at, ease = "sine.inOut") { const q = {}; tl.call(() => { q.x = p.x; q.z = p.z; }, null, at); const k = { u: 0 }; tl.to(k, { u: 1, duration: dur, ease, onUpdate: () => { const ox = p.x, oz = p.z; p.x = q.x + (x - q.x) * k.u; p.z = q.z + (z - q.z) * k.u; p.root.position.set(p.x, 0, p.z); if (Math.hypot(p.x - ox, p.z - oz) > 1e-4) { p.ry = U.angLerp(p.ry, Math.atan2(p.x - ox, p.z - oz), 0.16); p.root.rotation.set(0, p.ry, 0); } } }, at); },
     turn(p, tl, ry, dur, at) { const k = { u: 0 }; let a = 0, d = 0; tl.to(k, { u: 1, duration: dur, ease: "sine.inOut", onStart: () => { a = p.ry; d = ry - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; }, onUpdate: () => { p.ry = a + d * k.u; p.root.rotation.set(0, p.ry, 0); } }, at); },
     fade(v, dur, then) { let el = document.getElementById("fade"); if (!el) { el = document.createElement("div"); el.id = "fade"; el.style.cssText = "position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:24"; document.body.appendChild(el); } gsap.to(el, { opacity: v, duration: dur, ease: "sine.inOut", overwrite: true, onComplete: then }); },
-    cam(e, a, b) { const [x1, z1] = e.L(a[0], a[2]), [x2, z2] = e.L(b[0], b[2]); Game.rig.pos.set(x1, a[1], z1); Game.rig.look.set(x2, b[1], z2); },
+    cam(e, a, b, flow) { if (flow) Game.flow(flow); else Game.cutTo(); Game.rig.fov = 0; const [x1, z1] = e.L(a[0], a[2]), [x2, z2] = e.L(b[0], b[2]); Game.rig.pos.set(x1, a[1], z1); Game.rig.look.set(x2, b[1], z2); },
     IN: [[-0.7, 1.8, -0.2], [0.3, 1.52, 1.5]], STAND: [0.36, 0.42],
 
     ride(to) {
       if (Lift.busy || Game.state === "transition") return; const from = Game.floorIndex; if (to === from) { UI.say("You're already here."); return; }
       const p = Game.player, F = Game.F, e = F.elevator; Lift.busy = true; if (Game.floorsBuilt[to]) Game.upload(Game.floorsBuilt[to]).catch(() => 0); Lift.pace = Game.calm ? 3 : Lift.rides++ ? 2.0 : 1.45; Game.state = "transition"; if (typeof Tutorial !== "undefined") Tutorial.notify("elevator"); UI.prompt(null);
-      gsap.killTweensOf(p); p.path = p.pending = p.sitting = null; p.rise = 0; p.vx = p.vz = 0; if (p.layer) p.play("idle", 0.3); if (typeof Guide !== "undefined" && Guide.hide) Guide.hide();
+      Acts.quit(); gsap.killTweensOf(p); p.path = p.pending = p.sitting = null; p.vx = p.vz = 0; if (p.layer) p.play("idle", 0.3); if (typeof Guide !== "undefined" && Guide.hide) Guide.hide();
       document.body.classList.add("cinema"); const hurry = (ev) => { if (ev.type === "pointerdown" || ["Escape", " ", "Enter"].includes(ev.key)) gsap.globalTimeline.timeScale(4.5); }; setTimeout(() => { if (Lift.busy) { addEventListener("pointerdown", hurry, true); addEventListener("keydown", hurry, true); } }, 500); Lift.drop = () => { removeEventListener("pointerdown", hurry, true); removeEventListener("keydown", hurry, true); gsap.globalTimeline.timeScale(1); };
       if (!e) { Lift.fade(1, 0.45, () => Lift.swap(to, from, null)); return; }                    // from the street there's no lift to step into
       const near = Math.hypot(p.x - e.front[0], p.z - e.front[1]) < 2.6;
       const board = () => {
         const tl = gsap.timeline().timeScale(Lift.pace), S = e.L(...Lift.STAND), st = e.st, up = (to === "P" ? -1 : to) > (from === "P" ? -1 : from); st.dir = up ? 1 : -1; st.inside = true; st.force = 1; AudioSys.sfx("chime");
-        if (Game.guide) Game.guide.away = true; Game.cam.mode = "cine"; Lift.cam(e, [0.85, 1.72, 4.6], [0.05, 1.35, 1.2]);
-        const [bx, bz] = e.L(0.35, 3.9); tl.to(Game.rig.pos, { x: bx, y: 1.66, z: bz, duration: 3.6, ease: "sine.inOut" }, 0);
+        if (Game.guide) Game.guide.away = true; Game.cam.mode = "cine"; Lift.cam(e, [0, 1.62, 5.0], [0, 1.42, 1.0], near ? 1.5 : 0);      // square on, the doors dead centre
+        const [bx, bz] = e.L(0, 3.7); tl.to(Game.rig.pos, { x: bx, y: 1.66, z: bz, duration: 3.6, ease: "sine.inOut" }, 0);
         const [mx, mz] = e.L(0.05, 1.7); Lift.go(p, tl, mx, mz, 1.15, 0.75, "sine.in"); Lift.go(p, tl, S[0], S[1], 0.95, 1.9, "sine.out"); Lift.turn(p, tl, e.ry, 0.8, 2.75);
         tl.call(() => { st.lit = label(to); AudioSys.sfx("blip"); p.play("press", 0.3, true); }, null, 3.1); tl.call(() => { st.force = 0; }, null, 3.45);
         tl.call(() => { Lift.cam(e, ...Lift.IN); p.lookOverride = null; }, null, 4.75);                // cut: inside, as the doors meet
@@ -118,7 +118,7 @@
     },
 
     end() {
-      const p = Game.player; if (Lift.drop) Lift.drop(); Lift.drop = null; Lift.busy = false; document.body.classList.remove("cinema"); if (Game.guide) { Game.guide.away = false; Game.guide.pulse = 0.6; } p.vx = p.vz = 0; Game.cam.mode = "follow"; Game.snapCamera(); Game.state = "play"; Game.perf.hold = performance.now() + 4000;
+      const p = Game.player; if (Lift.drop) Lift.drop(); Lift.drop = null; Lift.busy = false; document.body.classList.remove("cinema"); if (Game.guide) { Game.guide.away = false; Game.guide.pulse = 0.6; } p.vx = p.vz = 0; if (Game.cam.mode === "cine") Game.follow(1.1); Game.state = "play"; Game.perf.hold = performance.now() + 4000;
     },
   };
   Game.changeFloor = (idx) => Lift.ride(idx);

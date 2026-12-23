@@ -44,7 +44,7 @@ const UI = {
     document.getElementById("b-lift").onclick = () => UI.openElevator();
     document.getElementById("b-chat").onclick = () => { if (Game.state === "play" && !document.body.classList.contains("cinema")) ChatBot.toggle(); };
     // on a touchscreen the nearest thing to use is one big button under your right thumb
-    document.getElementById("act").onclick = () => { const it = Game.nearInteract; if (it && Game.state === "play") Game.useInteract(it); };
+    document.getElementById("act").onclick = () => { Game.tryInteract(); };
     // a phone keyboard shouldn't bury the chat box: track how much of the screen it takes
     if (window.visualViewport) {
       const kb = () => document.documentElement.style.setProperty("--kb", visualViewport.scale > 1.01 ? "0px" : Math.max(0, window.innerHeight - visualViewport.height - visualViewport.offsetTop) + "px");
@@ -389,7 +389,7 @@ const UI = {
     UI.els.cine.innerHTML = "";
     gsap.killTweensOf(Game.rig.pos); gsap.killTweensOf(Game.rig.look);
     UI.letterbox(false);
-    Game.cam.mode = "follow";
+    Game.cam.mode = "follow"; Game.cutTo();
     Game.state = "play";
     Game.loadFloor(0, { spawn: { x: 0, z: 6.9, ry: Math.PI }, yawOffset: 0 });
   },

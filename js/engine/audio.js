@@ -114,6 +114,16 @@ const AudioSys = {
     o.start(t); o.stop(t + dur + 0.05);
   },
 
+  /* a struck string: a handful of partials, the high ones dying first */
+  piano(midi, vel = 0.8, when = 0, hold = 1) {
+    if (!AudioSys.started || AudioSys.muted) return; const c = AudioSys.ctx, t = c.currentTime + when, f = 440 * Math.pow(2, (midi - 69) / 12), ring = U.clamp(3.4 - (midi - 40) * 0.035, 1.2, 3.4);
+    if (!AudioSys._string) { const n = 12, re = new Float32Array(n), im = new Float32Array(n); [0, 1, 0.52, 0.3, 0.2, 0.11, 0.08, 0.035, 0.03, 0.018, 0.01, 0.006].forEach((a, i) => { im[i] = a; }); AudioSys._string = c.createPeriodicWave(re, im); }
+    const o = c.createOscillator(), o2 = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain(); for (const [q, d] of [[o, -1.6], [o2, 1.9]]) { q.setPeriodicWave(AudioSys._string); q.frequency.value = f; q.detune.value = d; q.connect(lp); q.start(t); q.stop(t + ring + 0.1); }
+    lp.type = "lowpass"; lp.frequency.setValueAtTime(Math.min(9000, f * (5 + 4 * vel)), t); lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.6), t + ring * 0.6); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.075 * vel, t + 0.006); g.gain.exponentialRampToValueAtTime(0.03 * vel, t + 0.22); g.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(ring, hold + 1.1)); lp.connect(g); g.connect(AudioSys.sfxBus);
+  },
+  /* a crowd getting to its feet */
+  crowd(k = 1) { AudioSys.noise(2.4, 0.055 * k, 850); AudioSys.noise(1.7, 0.035 * k, 1700); for (let i = 0; i < 7; i++) AudioSys.tone(260 + Math.random() * 260, 1.1 + Math.random() * 0.7, "sawtooth", 0.006 * k, Math.random() * 0.25, 40); },
+
   /* a lift motor: two low detuned tones through a soft filter, eased in and out */
   lift(on) {
     const c = AudioSys.ctx; if (!c) return;
@@ -136,6 +146,10 @@ const AudioSys = {
 
   sfx(name) {
     switch (name) {
+      case "water": AudioSys.noise(2.3, 0.05, 1400); for (let i = 0; i < 16; i++) AudioSys.tone(520 + Math.random() * 900, 0.05, "sine", 0.012, 0.25 + i * 0.125 + Math.random() * 0.06, 260); break;
+      case "roll": AudioSys.noise(0.55, 0.03, 260); break;
+      case "sit": AudioSys.noise(0.3, 0.035, 340); break;
+      case "thud": AudioSys.tone(95, 0.16, "sine", 0.16, 0, -40); AudioSys.noise(0.06, 0.06, 700); break;
       case "blip": AudioSys.tone(660, 0.08, "sine", 0.06); break;
       case "open": AudioSys.tone(440, 0.12, "sine", 0.05); AudioSys.tone(660, 0.14, "sine", 0.045, 0.06); break;
       case "close": AudioSys.tone(520, 0.1, "sine", 0.04); AudioSys.tone(360, 0.12, "sine", 0.04, 0.05); break;

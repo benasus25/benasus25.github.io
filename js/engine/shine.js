@@ -66,6 +66,8 @@ vec3 c=mix(vec3(1.,.13,.01),vec3(1.,.5,.08),smoothstep(.05,.4,fl)); c=mix(c,vec3
     for (const s of [-1, 1]) B(0.48, 1.3, 0.46, st, s * 0.98, 0.65, 0); B(2.44, 0.42, 0.46, st, 0, 1.31, 0); B(2.74, 0.08, 0.62, st, 0, 1.56, 0.04); B(2.6, 0.06, 0.9, st, 0, 0.03, 0.26); B(1.48, 1.1, 0.04, soot, 0, 0.6, -0.16); for (const s of [-1, 1]) B(0.04, 1.1, 0.36, soot, s * 0.73, 0.6, 0);
     const bark = Look.pbr("deck", 0x2a1c12), ember = Kit.G(0xff4a10, 2.2); for (const [lx, ly, lz, r, l] of [[0, 0.17, 0.02, 0.06, 0.95], [-0.08, 0.17, 0.16, 0.05, 0.85], [0.12, 0.28, 0.09, 0.05, 0.8]]) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, l, 10), bark); m.position.set(lx, ly, lz); m.rotation.set(0.1, lx * 2, Math.PI / 2 + lx); m.castShadow = true; g.add(m); } Kit.B(g, 0.9, 0.03, 0.28, ember, 0, 0.08, 0.08, { cast: false, r: 0.01 }); for (let i = -2; i <= 2; i++) Kit.B(g, 0.02, 0.09, 0.4, iron, i * 0.2, 0.1, 0.09, { r: 0.004 });
     Shine.fire(F, g, 0, 0.14, 0.07, 1.05, 0.82); const [lx, lz] = [x + Math.sin(ry) * 0.75, z + Math.cos(ry) * 0.75], a = Kit.light(F, lx, 0.75, lz, 0xff8a3c, 2.6, 8), k = a.intensity; F.dynamic.push({ update(dt, t) { a.intensity = k * (0.84 + Math.sin(t * 9) * 0.07 + Math.sin(t * 21.3) * 0.05 + Math.sin(t * 4.3) * 0.06); } });
-    Kit.colLocal(F, g, 0, 0.05, 2.7, 0.7); return g;
+    Kit.colLocal(F, g, 0, 0.05, 2.7, 0.7);
+    const S = { x: x + Math.sin(ry) * 1.2, z: z + Math.cos(ry) * 1.2, ry: U.wrap(ry + Math.PI) }; Kit.hot(F, { x: S.x, z: S.z, y: 1.95, r: 1.6, label: o.label || "Warm your hands", act: "warm", rig: { x, z, spot: S }, fn: () => UI.say(o.line || "The fire crackles. Somewhere, a log rotates. (Log rotation: important.)") });
+    return g;
   };
 }
