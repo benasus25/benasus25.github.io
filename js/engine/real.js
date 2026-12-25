@@ -17,15 +17,24 @@ Object.assign(Look, {
   night(css = "#0a0e18") { const c = document.createElement("canvas"); c.width = c.height = 2; const x = c.getContext("2d"); x.fillStyle = css; x.fillRect(0, 0, 2, 2); return c; },
   /* the biggest surfaces a visitor meets first go ahead of the people and furniture that share the line */
   FIRST: /^(slab|cobble|concrete|marbleW|marbleB|walnut)_/,
-  photo(url, first, ok) {
-    const i = new Image(); i.decoding = "async"; if (first) i.fetchPriority = "high"; i.onerror = () => console.warn("no picture:", url);
-    i.onload = () => { const go = () => { if (ok) ok(i); ok = null; }; if (i.decode) i.decode().then(go, go); else go(); setTimeout(go, 1500); };      // unpacked off the main thread; a hidden tab may never answer
-    i.src = url; return i;
+  photo(url, first, ok) { Assets.ask(() => (Look.BITMAPS ? Look.unpack(url, first) : Look.picture(url, first)).then(ok).catch((e) => console.warn("no picture:", url, e)), first && Assets.now); },
+  /* unpacked by the browser's own workers, ready to hand to the graphics card (three can't flip one of these later, so it's flipped here).
+     Older Safari and Firefox get their options wrong; they take the long way round, as three's own loader does */
+  BITMAPS: typeof createImageBitmap === "function" && !(/^((?!chrome|android).)*safari/i.test(navigator.userAgent) && +(/Version\/(\d+)/.exec(navigator.userAgent) || [0, 0])[1] < 17) && !(+(/Firefox\/(\d+)/.exec(navigator.userAgent) || [0, 999])[1] < 98),
+  async unpack(url, first) {
+    const get = () => fetch(url, { priority: first ? "high" : "low" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); });
+    return createImageBitmap(await get().catch(get), { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" });
   },
+  picture: (url, first) => new Promise((ok, no) => {
+    const i = new Image(); i.decoding = "async"; if (first) i.fetchPriority = "high"; i.onerror = no;
+    i.onload = () => { const go = () => ok(i); if (i.decode) i.decode().then(go, go); else go(); setTimeout(go, 1500); }; i.src = url;      // a hidden tab may never answer
+  }),
+  /* once you're walking about, new pictures go up one a frame, however many land together */
+  _up: [], queue(go) { if (!Assets.opened) return go(); Look._up.push(go); if (Look._up.length === 1) { const next = () => { Look._up[0](); Look._up.shift(); if (Look._up.length) setTimeout(next, 16); }; setTimeout(next, 0); } },
   /* load a picture into a texture, and into any copies made of it meanwhile (the size changes, so each needs fresh storage) */
   fill(t, url, first) {
     const all = [t], clone = t.clone; t.clone = function () { const k = clone.call(this); all.push(k); return k; };
-    Look.photo(url, first, (i) => { for (const k of all) k.dispose(); t.image = i; for (const k of all) k.needsUpdate = true; delete t.clone; }); return t;
+    Look.photo(url, first, (i) => Look.queue(() => { for (const k of all) { k.dispose(); k.flipY = !Look.BITMAPS; } t.image = i; for (const k of all) k.needsUpdate = true; delete t.clone; })); return t;
   },
   tex(name, srgb) {
     const k = name; if (Look._tex[k]) return Look._tex[k];
@@ -77,14 +86,14 @@ const Furn = {
   turn(job) { return new Promise((ok, no) => { const go = () => { Furn._n++; job().then(ok, no).finally(() => { Furn._n--; if (Furn._q.length) Furn._q.shift()(); }); }; if (Furn._n < 6) go(); else Furn._q.push(go); }); },
   /* see-through glass the cheap way: a "transmission" material makes the engine draw the whole room a second time, every frame */
   glass(s) { return new THREE.MeshStandardMaterial({ name: s.name, color: s.color.clone().multiplyScalar(1.25), map: s.map, normalMap: s.normalMap, roughness: Math.min(s.roughness, 0.14), metalness: 0, transparent: true, opacity: 0.34, envMapIntensity: 2.1, side: THREE.DoubleSide, depthWrite: false }); },
-  load(name) { return Furn._wait[name] || (Furn._wait[name] = Furn.turn(() => Assets.gl().loadAsync(`assets/props/${name}.glb?v=2`)).then((g) => { Assets.slim(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; if (m.material.transmission > 0) { m.material = Furn.glass(m.material); m.castShadow = false; } for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
+  load(name) { return Furn._wait[name] || (Furn._wait[name] = new Promise((ok, no) => { const now = Assets.now; Assets.ask(() => Furn.turn(() => Assets.gl().loadAsync(`assets/props/${name}.glb?v=3`)).then(ok, no), now); }).then((g) => { Assets.slim(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; if (m.material.transmission > 0) { m.material = Furn.glass(m.material); m.castShadow = false; } for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
   /* put(F, name, x, z, ry, { y, s, sx, collide, pad, parent, dye }) → group; its size is known at once, the model arrives when it's loaded */
   put(F, name, x, z, ry = 0, o = {}) {
     const p = PROPS[name], g = new THREE.Group(); if (!p) { console.warn("no such prop:", name); return g; }
     const s = (o.s || 1), k = s * (p[3] || 1), w = p[0] * s, h = p[1] * s, d = p[2] * s; g.position.set(x, o.y || 0, z); g.rotation.y = ry; g.userData.size = { w, h, d }; g.userData.prop = name;
     (o.parent || F.group).add(g);
     let box = null; if (o.collide !== false && !o.parent) box = Kit.collide(F, x, z, w * (o.pad || 0.92), d * (o.pad || 0.92), ry, { aoK: 0.55 });
-    const job = Furn.load(name).then((src) => { const c = src.clone(); c.scale.multiplyScalar(k); if (o.dye !== undefined) c.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(o.dye); } }); if (o.noShadow) c.traverse((m) => { m.castShadow = false; }); g.add(c); if (o.then) o.then(c, g); }).catch((e) => { console.warn("prop failed:", name, e); if (box) box.x1 = box.x2 = 1e6; });      // nothing there: don't bump into it
+    const job = Furn.load(name).then(async (src) => { const c = src.clone(); c.scale.multiplyScalar(k); if (o.dye !== undefined) c.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.set(o.dye); } }); if (o.noShadow) c.traverse((m) => { m.castShadow = false; }); if (Game.F === F) await Game.greet(c); g.add(c); if (o.then) o.then(c, g); }).catch((e) => { console.warn("prop failed:", name, e); if (box) box.x1 = box.x2 = 1e6; });      // nothing there: don't bump into it
     (F.pending || (F.pending = [])).push(job); return g;
   },
 };

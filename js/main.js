@@ -16,6 +16,7 @@
       console.error(e);
       Analytics.event("no_webgl", {});
       Game.state = "fallback";
+      window.HQ_UP = true; const cover = document.getElementById("splash"); if (cover) cover.remove();
       const note = document.createElement("div");
       note.className = "no3d-note";
       note.textContent = "Your browser can't run the 3D building (WebGL is off) — so here's the one-page version.";
@@ -26,45 +27,34 @@
       return;
     }
 
-    const splash = document.createElement("div");
-    splash.id = "splash";
-    splash.innerHTML = `
-      <div class="sp-in">
-        <div class="sp-kick">NOT JUST A PORTFOLIO · AN EXPERIENCE</div>
-        <h1><span>SPARSH</span> HQ</h1>
-        <div class="sp-tag">A building you can walk through. Every room ships software.</div>
-        <div class="sp-load"><div class="sp-bar"><i id="sp-fill"></i></div><div id="sp-status">Furnishing the building…</div></div>
-        <button id="enter-btn" class="btn primary big" disabled>◈ &nbsp;STEP INSIDE</button>
-        <div class="sp-fast"><button id="fast-btn" class="btn ghost">In a hurry? Read the one-page résumé →</button></div>
-        <div class="sp-ctrl k-desk">
-          <span><b>click</b> walk &amp; open things</span><span><b>WASD</b> walk</span><span><b>drag</b> look</span><span><b>R</b> résumé</span>
-        </div>
-        <div class="sp-ctrl k-touch">
-          <span><b>tap</b> walk &amp; open things</span><span><b>left thumb</b> walk</span><span><b>right thumb</b> look</span><span><b>pinch</b> zoom</span>
-        </div>
-        <div style="margin-top:20px"><a class="btn ghost sm" href="v1/">prefer the classic isometric tour? → v1</a></div>
-        <div class="sp-cred">${CONTENT.profile.name} · ${CONTENT.profile.role} @ ${CONTENT.profile.company} · headphones recommended 🎧${Analytics.on || Analytics.replay ? `<br><span class="sp-priv">Visits are counted anonymously (Google Analytics${Analytics.replay ? " · Microsoft Clarity" : ""}).</span>` : ""}</div>
-      </div>`;
-    document.body.appendChild(splash);
+    // the title page is already up (index.html): take it over
+    const splash = document.getElementById("splash"); splash.classList.remove("boot"); window.HQ_UP = true;
+    document.getElementById("sp-cred").innerHTML = `${CONTENT.profile.name} · ${CONTENT.profile.role} @ ${CONTENT.profile.company} · headphones recommended 🎧${Analytics.on || Analytics.replay ? `<br><span class="sp-priv">Visits are counted anonymously (Google Analytics${Analytics.replay ? " · Microsoft Clarity" : ""}).</span>` : ""}`;
     const btn = document.getElementById("enter-btn");
     const fill = document.getElementById("sp-fill"), status = document.getElementById("sp-status");
 
+    let step = 0; const steps = { n: 3 };
     const lines = ["Furnishing the building…", "Hiring the staff…", "Watering the plants…", "Brewing the espresso…", "Polishing the marble…"];
-    const progress = (p) => { fill.style.width = Math.round(p * 100) + "%"; status.textContent = lines[Math.min(lines.length - 1, Math.floor(p * lines.length))]; };
-    // the square's furniture travels alongside, not after
-    ["street_lamp_01", "modular_street_seating_a", "modular_street_seating_j", "modular_street_seating_k", "pachira_aquatica_01_a", "tree_small_02"].forEach((n) => Furn.load(n).catch(() => 0));
-    Assets.loadAll(progress).then(async () => {
-      Game.createActors();
-      // pre-build the plaza and lobby behind the splash so the first walk is smooth
-      Game.build("P"); Game.floorsBuilt.P.group.visible = false;
-      await Assets.furnish(Game.floorsBuilt.P, progress);
-      // the heavy lifting happens here, behind the bar, rather than in the middle of your first steps
-      for (let k = 0; k < CONTENT.floors.length; k++) { try { Game.build(k).group.visible = false; } catch (e) { console.warn("floor", k, "didn't build:", e); } await new Promise((r) => setTimeout(r, 0)); }      // the lift copes with a missing floor
-      status.textContent = "Switching the lights on…"; Game.applyMood(Game.floorsBuilt.P.mood || {});
-      await Game.warm(Game.floorsBuilt.P); await Game.upload(Game.floorsBuilt.P); const cast = People.loadRest(), soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 15000))]);
+    const progress = (p) => { fill.style.width = Math.round(14 + p * 86) + "%";      // the bar has crept a little by itself while the scripts came
+      status.textContent = lines[Math.min(lines.length - 1, Math.floor(p * lines.length))]; };
+    const did = () => progress(Math.min(1, ++step / steps.n) * 0.94), tick = () => new Promise((r) => setTimeout(r, 0));
+    // everything at once: while you and the square's furniture travel, the square goes up and its shaders are prepared
+    (async () => {
+      const cast0 = People.loadEager(did);
+      // signs and book spines are painted once: wait for their typefaces, but not for long
+      const sheet = document.getElementById("fonts"), by = performance.now() + 3000, faces = async () => { while (!sheet.dataset.ok && performance.now() < by) await new Promise((r) => setTimeout(r, 30)); await Promise.all(["600 40px Outfit", "600 40px Fraunces"].map((f) => document.fonts.load(f))); };
+      if (sheet && document.fonts) await Promise.race([faces().catch(() => 0), new Promise((r) => setTimeout(r, 3000))]);
+      const F = Game.build("P"); F.group.visible = false; Assets.now = false; steps.n = 2 + F.pending.length + CONTENT.floors.length;
+      Game.applyMood(F.mood || {}); Game.prime(); Game.warm(F, 40);
+      const here = Assets.furnish(F, did); let due = 0; for (const j of F.pending) j.then(() => { clearTimeout(due); due = setTimeout(() => Game.warm(F, 40), 60); });      // and each piece's own shaders as it lands
+      // the other floors, in the time the line would keep us waiting anyway
+      for (let k = 0; k < CONTENT.floors.length; k++) { await tick(); try { Game.build(k).group.visible = false; } catch (e) { console.warn("floor", k, "didn't build:", e); } did(); }      // the lift copes with a missing floor
+      await Promise.all([cast0, here]);
+      Game.createActors(); status.textContent = "Switching the lights on…"; clearTimeout(due); Game.applyMood(F.mood || {});
+      for (const o of [Game.player.root, Game.guide.root]) Game.warm({ group: o }, 40); await Game.warm(F, 40); await Game.upload(F, 40); await tick(); Game.rehearse(F); progress(1); People.more(); Assets.open(); const cast = People.loadRest(), soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 15000))]);
       // then, one floor at a time as its furniture lands: shaders for all, textures for the lobby next door
       Game.warming = true;
-      (async () => { for (let k = 0; k < CONTENT.floors.length; k++) { const F = Game.floorsBuilt[k]; if (!F) continue; if (k === 1) await soon(cast); await soon(Promise.allSettled(F.pending || [])); await Game.warm(F); if (k === 0) await Game.upload(F); } if (Game.floorsBuilt[0]) await Game.warm(Game.floorsBuilt[0]); })().catch((e) => console.warn("warm-up:", e)).then(() => { Game.warming = false; });
+      (async () => { for (let k = 0; k < CONTENT.floors.length; k++) { const F = Game.floorsBuilt[k]; if (!F) continue; if (k === 1) await soon(cast); await soon(Promise.allSettled(F.pending || [])); await Game.warm(F); if (k === 0) { await Game.upload(F); await Game.presend(F); } } if (Game.floorsBuilt[0]) await Game.warm(Game.floorsBuilt[0]); })().catch((e) => console.warn("warm-up:", e)).then(() => { Game.warming = false; });
       status.textContent = "The doors are open.";
       btn.disabled = false;
       btn.classList.add("ready");
@@ -102,7 +92,7 @@
         };
         T.go(0);
       }
-    }).catch((e) => { console.error(e); status.textContent = "Couldn't load the models — please serve this folder over http (see README)."; });
+    })().catch((e) => { console.error(e); status.textContent = "Couldn't load the models — please serve this folder over http (see README)."; });
 
     document.getElementById("fast-btn").addEventListener("click", () => {
       document.getElementById("dossier").classList.add("over-splash");

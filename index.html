@@ -34,9 +34,14 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=180">
+  <link id="fonts" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,800&display=swap" rel="stylesheet" media="print" onload="this.media='all';this.dataset.ok=1">
+  <link rel="stylesheet" href="css/style.css?v=181">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🏢</text></svg>">
+  <!-- what the doors wait for sets off now, alongside the scripts, not after them -->
+  <link rel="modulepreload" href="js/lib/three/three.module.js">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="assets/human/anims_go.glb?v=1" fetchpriority="low">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="assets/human/Male_Adult_08.glb?v=2" fetchpriority="low">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="assets/props/tree_small_02.glb?v=3" fetchpriority="low">
   <script type="importmap">
     { "imports": { "three": "./js/lib/three/three.module.js", "three/addons/": "./js/lib/three/addons/" } }
   </script>
@@ -45,42 +50,63 @@
   <canvas id="scene"></canvas>
   <div id="ui"></div>
 
+  <!-- the title page is part of the document, so it's there before any script is; main.js takes it over -->
+  <script>if (matchMedia("(pointer: coarse)").matches) document.body.classList.add("touch"); /* the right hints from the first moment; ui.js decides for good */</script>
+  <div id="splash" class="boot">
+    <div class="sp-in">
+      <div class="sp-kick">NOT JUST A PORTFOLIO · AN EXPERIENCE</div>
+      <h1><span>SPARSH</span> HQ</h1>
+      <div class="sp-tag">A building you can walk through. Every room ships software.</div>
+      <div class="sp-load"><div class="sp-bar"><i id="sp-fill"></i></div><div id="sp-status">Furnishing the building…</div></div>
+      <button id="enter-btn" class="btn primary big" disabled>◈ &nbsp;STEP INSIDE</button>
+      <div class="sp-fast"><button id="fast-btn" class="btn ghost" onclick="if(!window.HQ_UP)location.href='assets/Sparsh_Sinha_Resume.pdf'">In a hurry? Read the one-page résumé →</button></div>
+      <div class="sp-ctrl k-desk">
+        <span><b>click</b> walk &amp; open things</span><span><b>WASD</b> walk</span><span><b>drag</b> look</span><span><b>R</b> résumé</span>
+      </div>
+      <div class="sp-ctrl k-touch">
+        <span><b>tap</b> walk &amp; open things</span><span><b>left thumb</b> walk</span><span><b>right thumb</b> look</span><span><b>pinch</b> zoom</span>
+      </div>
+      <div style="margin-top:20px"><a class="btn ghost sm" href="v1/">prefer the classic isometric tour? → v1</a></div>
+      <div class="sp-cred" id="sp-cred">Sparsh Sinha · Senior Software Engineer @ Sprinklr · headphones recommended 🎧</div>
+    </div>
+  </div>
+
   <!-- three.js r170 + official addons (module) -->
-  <script type="module" src="js/boot.js?v=180"></script>
+  <script type="module" src="js/boot.js?v=181"></script>
   <!-- GSAP for cinematic camera & UI motion -->
   <script defer src="js/lib/gsap.min.js"></script>
   <!-- content & engine (classic scripts, run in order after the module) -->
-  <script defer src="js/data/content.js?v=180"></script>
-  <script defer src="js/data/texsets.js?v=180"></script>
-  <script defer src="js/data/props.js?v=180"></script>
-  <script defer src="js/engine/analytics.js?v=180"></script>
-  <script defer src="js/engine/look.js?v=180"></script>
-  <script defer src="js/engine/kit.js?v=180"></script>
-  <script defer src="js/engine/assets.js?v=180"></script>
-  <script defer src="js/engine/real.js?v=180"></script>
-  <script defer src="js/engine/furnish.js?v=180"></script>
-  <script defer src="js/engine/shine.js?v=180"></script>
-  <script defer src="js/data/moves.js?v=180"></script>
-  <script defer src="js/engine/body.js?v=180"></script>
-  <script defer src="js/engine/people.js?v=180"></script>
-  <script defer src="js/engine/audio.js?v=180"></script>
-  <script defer src="js/world/game.js?v=180"></script>
-  <script defer src="js/world/camera.js?v=180"></script>
-  <script defer src="js/world/acts.js?v=180"></script>
-  <script defer src="js/world/things.js?v=180"></script>
-  <script defer src="js/world/lift.js?v=180"></script>
-  <script defer src="js/world/guide.js?v=180"></script>
-  <script defer src="js/world/floors.js?v=180"></script>
-  <script defer src="js/world/floors2.js?v=180"></script>
-  <script defer src="js/world/floors3.js?v=180"></script>
-  <script defer src="js/world/usables.js?v=180"></script>
-  <script defer src="js/world/uses.js?v=180"></script>
-  <script defer src="js/world/floors4.js?v=180"></script>
-  <script defer src="js/world/floors5.js?v=180"></script>
-  <script defer src="js/world/centre.js?v=180"></script>
-  <script defer src="js/world/floors7.js?v=180"></script>
-  <script defer src="js/ui/ui.js?v=180"></script>
-  <script defer src="js/ui/cards.js?v=180"></script>
-  <script defer src="js/main.js?v=180"></script>
+  <script defer src="js/data/content.js?v=181"></script>
+  <script defer src="js/data/texsets.js?v=181"></script>
+  <script defer src="js/data/props.js?v=181"></script>
+  <script defer src="js/engine/analytics.js?v=181"></script>
+  <script defer src="js/engine/look.js?v=181"></script>
+  <script defer src="js/engine/kit.js?v=181"></script>
+  <script defer src="js/engine/assets.js?v=181"></script>
+  <script defer src="js/engine/real.js?v=181"></script>
+  <script defer src="js/engine/furnish.js?v=181"></script>
+  <script defer src="js/engine/shine.js?v=181"></script>
+  <script defer src="js/data/moves.js?v=181"></script>
+  <script defer src="js/engine/body.js?v=181"></script>
+  <script defer src="js/engine/people.js?v=181"></script>
+  <script defer src="js/engine/audio.js?v=181"></script>
+  <script defer src="js/world/game.js?v=181"></script>
+  <script defer src="js/world/camera.js?v=181"></script>
+  <script defer src="js/world/acts.js?v=181"></script>
+  <script defer src="js/world/things.js?v=181"></script>
+  <script defer src="js/world/lift.js?v=181"></script>
+  <script defer src="js/world/guide.js?v=181"></script>
+  <script defer src="js/world/floors.js?v=181"></script>
+  <script defer src="js/world/floors2.js?v=181"></script>
+  <script defer src="js/world/floors3.js?v=181"></script>
+  <script defer src="js/world/usables.js?v=181"></script>
+  <script defer src="js/world/uses.js?v=181"></script>
+  <script defer src="js/world/floors4.js?v=181"></script>
+  <script defer src="js/world/floors5.js?v=181"></script>
+  <script defer src="js/world/centre.js?v=181"></script>
+  <script defer src="js/world/floors7.js?v=181"></script>
+  <script defer src="js/ui/ui.js?v=181"></script>
+  <script defer src="js/ui/cards.js?v=181"></script>
+  <script defer src="js/main.js?v=181"></script>
 </body>
 </html>

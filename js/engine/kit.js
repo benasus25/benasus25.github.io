@@ -161,7 +161,7 @@ const Kit = {
   canvasTex(w, h, draw) {
     const cv = document.createElement("canvas");
     cv.width = w; cv.height = h;
-    const ctx = cv.getContext("2d");
+    const ctx = Look.pen(cv);
     draw(ctx, w, h);
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;

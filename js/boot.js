@@ -28,6 +28,10 @@ swap("lights_physical_fragment", "vec3 dxy = max( abs( dFdx( nonPerturbedNormal 
 swap("opaque_fragment", "gl_FragColor = vec4( outgoingLight, diffuseColor.a );",
   "float hiL = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );\nif ( hiL > 1.1 ) outgoingLight *= ( 1.1 + ( hiL - 1.1 ) / ( 1.0 + ( hiL - 1.1 ) / 1.5 ) ) / hiL;\ngl_FragColor = vec4( outgoingLight, diffuseColor.a );");
 
+/* 3. A lamp that doesn't reach a pixel costs that pixel nothing. Every surface is written for every lamp in the pool, and most are out of range. */
+swap("lights_fragment_begin", "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );",
+  "if ( directLight.visible ) { RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight ); }");
+
 window.THREE = Object.assign({}, T, {
   GLTFLoader, MeshoptDecoder, Reflector, RoomEnvironment, EffectComposer, RenderPass, ShaderPass,
   UnrealBloomPass, OutputPass, GTAOPass, SMAAPass, VignetteShader,

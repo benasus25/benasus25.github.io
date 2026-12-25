@@ -16,12 +16,16 @@ const Look = {
   hex(c) { return "#" + new THREE.Color(c).getHexString(); },
   shade(c, k) { const col = new THREE.Color(c); col.multiplyScalar(k); return "#" + col.getHexString(); },
 
+  /* a pen for a canvas that will become a texture. Drawn by the processor: hundreds of little pictures drawn by the graphics
+     chip queue up in front of the shaders and hold the doors shut */
+  pen(cv) { return cv.getContext("2d", { willReadFrequently: true }); },
+
   /* paint a canvas once; returns the canvas */
   paint(key, w, h, draw) {
     if (Look._tex[key]) return Look._tex[key];
     const cv = document.createElement("canvas");
     cv.width = w; cv.height = h;
-    draw(cv.getContext("2d"), w, h);
+    draw(Look.pen(cv), w, h);
     Look._tex[key] = cv;
     return cv;
   },

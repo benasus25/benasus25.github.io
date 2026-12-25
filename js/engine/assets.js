@@ -8,17 +8,20 @@ const Assets = {
   /* able to read meshopt-compressed files */
   gl() { if (!Assets._gl) { Assets._gl = new THREE.GLTFLoader(); Assets._gl.setMeshoptDecoder(THREE.MeshoptDecoder); } return Assets._gl; },
 
+  /* the line belongs to the square until the doors open: whatever another floor asks for (or the square can do without)
+     waits here and is let go, in order, at open() */
+  now: true, opened: false, _held: [],
+  ask(go, urgent) { if (Assets.opened || urgent) go(); else Assets._held.push(go); },
+  open() { Assets.opened = true; for (const go of Assets._held.splice(0)) go(); },
+
   /* phones and small machines: halve texture sizes before they reach the GPU (a quarter of the memory) */
   slim(root) {
     if (!(UI.touch || (navigator.deviceMemory && navigator.deviceMemory <= 4))) return; const seen = Assets._slim || (Assets._slim = new Set());
     root.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) { const t = m[k], i = t && t.image; if (!i || seen.has(t.source.uuid) || i.width <= 512) continue; seen.add(t.source.uuid); const c = document.createElement("canvas"); c.width = i.width >> 1; c.height = i.height >> 1; c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); t.source.data = c; t.needsUpdate = true; } });
   },
 
-  /* wait for a floor's furniture, reporting progress from `from` to 1; a slow connection doesn't hold the door for ever */
-  async furnish(F, onProgress, from = 0.62, max = 25000) {
-    const jobs = F.pending || []; let n = 0; for (const j of jobs) j.then(() => onProgress && onProgress(from + (1 - from) * (++n / jobs.length))); await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, max))]);
-  },
-  async loadAll(onProgress) {
-    let done = 0; const total = (People.EAGER.length + 1) * 1.6; await People.loadEager(() => onProgress && onProgress(++done / total));
+  /* wait for a floor's furniture; a slow connection doesn't hold the door for ever */
+  async furnish(F, onStep, max = 25000) {
+    const jobs = F.pending || []; for (const j of jobs) j.then(() => onStep && onStep()); await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, max))]);
   },
 };

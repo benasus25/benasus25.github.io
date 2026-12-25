@@ -72,7 +72,7 @@
 
     ride(to) {
       if (Lift.busy || Game.state === "transition") return; const from = Game.floorIndex; if (to === from) { UI.say("You're already here."); return; }
-      const p = Game.player, F = Game.F, e = F.elevator; Lift.busy = true; if (Game.floorsBuilt[to]) Game.upload(Game.floorsBuilt[to]).catch(() => 0); Lift.pace = Game.calm ? 3 : Lift.rides++ ? 2.0 : 1.45; Game.state = "transition"; if (typeof Tutorial !== "undefined") Tutorial.notify("elevator"); UI.prompt(null);
+      const p = Game.player, F = Game.F, e = F.elevator; Lift.busy = true; const next = Game.floorsBuilt[to]; if (next) Game.greet(next.group).then(() => Game.presend(next)).catch((err) => console.warn("lift:", err)); /* the whole room goes to the graphics card while you walk in and the doors close */ Lift.pace = Game.calm ? 3 : Lift.rides++ ? 2.0 : 1.45; Game.state = "transition"; if (typeof Tutorial !== "undefined") Tutorial.notify("elevator"); UI.prompt(null);
       Acts.quit(); gsap.killTweensOf(p); p.path = p.pending = p.sitting = null; p.vx = p.vz = 0; if (p.layer) p.play("idle", 0.3); if (typeof Guide !== "undefined" && Guide.hide) Guide.hide();
       document.body.classList.add("cinema"); const hurry = (ev) => { if (ev.type === "pointerdown" || ["Escape", " ", "Enter"].includes(ev.key)) gsap.globalTimeline.timeScale(4.5); }; setTimeout(() => { if (Lift.busy) { addEventListener("pointerdown", hurry, true); addEventListener("keydown", hurry, true); } }, 500); Lift.drop = () => { removeEventListener("pointerdown", hurry, true); removeEventListener("keydown", hurry, true); gsap.globalTimeline.timeScale(1); };
       if (!e) { Lift.fade(1, 0.45, () => Lift.swap(to, from, null)); return; }                    // from the street there's no lift to step into

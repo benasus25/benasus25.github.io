@@ -52,6 +52,8 @@ body.retro #scene { image-rendering: pixelated; }
   transition: opacity 1.4s ease;
 }
 #splash.gone { opacity: 0; pointer-events: none; }
+#splash.boot .sp-bar i { animation: creep 9s cubic-bezier(0.1, 0.6, 0.3, 1) both; }
+@keyframes creep { to { width: 14%; } }
 .sp-in { text-align: center; animation: rise 1.2s ease both; padding: 20px; }
 .sp-kick { letter-spacing: 0.44em; font-size: 11px; color: var(--gold); font-weight: 700; margin-bottom: 20px; }
 #splash h1 { font-size: clamp(46px, 10vw, 104px); font-weight: 800; letter-spacing: 0.08em; line-height: 1; }
@@ -579,6 +581,7 @@ body:has(#modal-wrap:not(.hidden)) #act, body:has(#bookview:not(.hidden)) #act {
 
 /* phones on their side: everything hugs the edges so the room stays visible */
 @media (max-height: 500px) and (orientation: landscape) {
+  .sp-in { padding: 8px 20px; } .sp-kick { margin-bottom: 8px; } #splash h1 { font-size: 46px; } .sp-tag { margin: 8px 0 16px; } .sp-load { margin-bottom: 14px; } .sp-fast { margin-top: 6px; } .sp-ctrl { margin-top: 10px; } .sp-cred { display: none; }
   #caption, body.touch #caption { left: calc(12px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom)); width: min(44vw, 420px);
     transform: translate(0, 12px); }
   #caption.on { transform: none; }

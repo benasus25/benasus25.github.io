@@ -219,12 +219,15 @@ Object.assign(Game, {
     if (v > 0.4 || Math.abs(c.yawV) > 0.15) for (const t of [0.07, 0.15, 0.24, 0.35, 0.48, 0.65, 0.85, 1.1]) {
       const q = Game._pv || (Game._pv = new THREE.Vector3()); let m = v * t, x = p.x, z = p.z; q.copy(c.target);
       if (p.path && p.path.length) { for (const w of p.path) { const d = Math.hypot(w.x - x, w.z - z); if (d >= m) { x += (w.x - x) / d * m; z += (w.z - z) / d * m; break; } m -= d; x = w.x; z = w.z; } } else { x += (p.vx || 0) * t; z += (p.vz || 0) * t; }
-      q.x += x - p.x; q.z += z - p.z; const f = Game.armSolve(q, yawB + c.yawV * Math.min(t, 0.5), c.pitch, distB); soft = Math.min(soft, f.free); need = Math.max(need, (c.arm - Math.max(0.25, f.free - 0.22)) / (t + 0.04)); low = Math.min(low, f.y + t * 1.2);
+      q.x += x - p.x; q.z += z - p.z; const f = Game.armSolve(q, yawB + c.yawV * Math.min(t, 0.5), c.pitch, distB); soft = Math.min(soft, f.free); need = Math.max(need, (c.arm - Math.max(0.35, f.free - 0.22)) / (t * 0.65 + 0.03)); low = Math.min(low, f.y + t * 1.2);
     }
     c.soft = soft;
-    if (need > 0.15) c.av = U.damp(c.av, -need, need > 9 ? 40 : 11, dt); else { const k = 7, d = 2 * Math.sqrt(k); c.av += (k * (soft - c.arm) - d * c.av) * dt; }
+    // a thin post can cross the look-ahead for a single frame: believe a wall when it's there twice. And speed changes by at most
+    // 55 m/s per second, so the lens leans into a turn instead of lunging
+    const sure = Math.min(need, c.need || 0); c.need = need;
+    if (sure > 0.15) c.av += U.clamp(-sure - c.av, -55 * dt, 55 * dt); else { const k = 7, d = 2 * Math.sqrt(k); c.av += (k * (soft - c.arm) - d * c.av) * dt; }
     c.arm = Math.max(0.2, c.arm + c.av * dt);
-    const over = c.arm - a.free; if (over > 0.34) { if (over > 1.6) c.jump = (c.jump || 0) + 1; c.arm = over > 1.6 ? a.free + 0.34 : U.damp(c.arm, a.free + 0.3, 34, dt); }                 // the lens stands 0.42 off every wall: it may use most of that to slow down, no more
+    const over = c.arm - a.free; if (over > 1.6) { c.jump = (c.jump || 0) + 1; c.arm = a.free + 0.34; } else if (over > 0.12) c.arm = U.damp(c.arm, a.free + 0.12, Math.min(34, (over - 0.12) * 90), dt);      // the closer to the wall, the firmer: no step in speed                 // the lens stands 0.42 off every wall: it may use most of that to slow down, no more
     // squeezed (a wall close behind you): over the shoulder, looking past you into the room. Never a bird's-eye of your scalp
     c.sq = U.damp(c.sq || 0, Game.squeeze(c.arm), 5, dt);
     const wantY = Math.min(Game.camCeil(Game.F), U.lerp(low, Math.min(low, c.target.y + 0.55 + c.arm * 0.3), c.sq)); if (c.armY === undefined) c.armY = wantY; c.yv = c.yv || 0;

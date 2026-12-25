@@ -21,30 +21,46 @@ const U = {
   damp: (a, b, lambda, dt) => a + (b - a) * (1 - Math.exp(-lambda * dt)),
 };
 
-const GradeShader = {
+/* the last step, all in one go: enlarge the picture to the screen's own pixels and sharpen it, add the glow, develop it (ACES, sRGB), grade it */
+const FinishShader = {
   uniforms: {
-    tDiffuse: { value: null }, uTime: { value: 0 },
+    tDiffuse: { value: null }, tGlow: { value: null }, uGlow: { value: 0 }, uSize: { value: new THREE.Vector2(1, 1) }, uGrow: { value: 0 }, uSharp: { value: 0.5 }, toneMappingExposure: { value: 1 }, uTime: { value: 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) }, uShadow: { value: new THREE.Vector3(0, 0, 0) },
     uHigh: { value: new THREE.Vector3(0, 0, 0) }, uVig: { value: 0.35 }, uSat: { value: 1.06 }, uLift: { value: 0.0 },
   },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  vertexShader: `precision highp float; uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix; attribute vec3 position; attribute vec2 uv; varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime; uniform vec3 uTint; uniform vec3 uShadow; uniform vec3 uHigh;
+    precision highp float;
+    uniform sampler2D tDiffuse; uniform sampler2D tGlow; uniform vec2 uSize; uniform float uGlow; uniform float uGrow; uniform float uSharp; uniform float uTime; uniform vec3 uTint; uniform vec3 uShadow; uniform vec3 uHigh;
     uniform float uVig; uniform float uSat; uniform float uLift; varying vec2 vUv;
+    #include <tonemapping_pars_fragment>
+    #include <colorspace_pars_fragment>
+    // lamps are many times brighter than walls: weigh them down while mixing neighbours, or every bright edge grows a dark fringe
+    vec3 tap(vec2 p){ vec3 c = max(texture2D(tDiffuse, p).rgb, 0.0); return c / (1.0 + max(c.r, max(c.g, c.b))); }
     void main(){
-      vec4 c = texture2D(tDiffuse, vUv);
-      float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-      c.rgb = mix(vec3(l), c.rgb, uSat);
-      c.rgb += uShadow * pow(1.0 - l, 2.0) * 0.12 + uHigh * pow(l, 2.0) * 0.08;
-      c.rgb = c.rgb * uTint + uLift;
-      vec2 d = (vUv - 0.5) * vec2(1.0, 0.82);
-      float v = smoothstep(0.78, 0.22, length(d));
-      c.rgb *= mix(1.0 - uVig, 1.0, v);
+      vec2 px = 1.0 / uSize; vec3 c;
+      if (uGrow > 0.5) {      // Catmull-Rom in five reads: keeps edges the plain stretch would smear
+        vec2 at = vUv * uSize, o = floor(at - 0.5) + 0.5, f = at - o;
+        vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), wm = w1 + w2;
+        vec2 m = (o + w2 / wm) * px, lo = (o - 1.0) * px, hi = (o + 2.0) * px; float a = wm.x * w0.y, b = w0.x * wm.y, d = wm.x * wm.y, e = w3.x * wm.y, g = wm.x * w3.y;
+        c = (tap(vec2(m.x, lo.y)) * a + tap(vec2(lo.x, m.y)) * b + tap(m) * d + tap(vec2(hi.x, m.y)) * e + tap(vec2(m.x, hi.y)) * g) / (a + b + d + e + g);
+      } else c = tap(vUv);
+      // sharpen by as much as the contrast already there leaves room for (after AMD's CAS)
+      vec3 n = tap(vUv + vec2(0.0, px.y)), s = tap(vUv - vec2(0.0, px.y)), e = tap(vUv + vec2(px.x, 0.0)), w = tap(vUv - vec2(px.x, 0.0));
+      vec3 lo = min(c, min(min(n, s), min(e, w))), hi = max(c, max(max(n, s), max(e, w))), k = -sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-4), 0.0, 1.0)) * uSharp * 0.2;
+      c = clamp((c + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 0.995); c /= 1.0 - max(c.r, max(c.g, c.b));
+      if (uGlow > 0.5) c += texture2D(tGlow, vUv).rgb;
+      c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.0)).rgb;
+      float l = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(l), c, uSat);
+      c += uShadow * pow(1.0 - l, 2.0) * 0.12 + uHigh * pow(l, 2.0) * 0.08;
+      c = c * uTint + uLift;
+      vec2 q = (vUv - 0.5) * vec2(1.0, 0.82);
+      c *= mix(1.0 - uVig, 1.0, smoothstep(0.78, 0.22, length(q)));
       // interleaved-gradient noise: stable film grain without sine banding
       vec2 fc = gl_FragCoord.xy + fract(uTime * 7.31) * 64.0;
-      float n = fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))));
-      c.rgb += (n - 0.5) * 0.014;
-      gl_FragColor = c;
+      c += (fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.014;
+      gl_FragColor = vec4(c, 1.0);
     }`,
 };
 
@@ -68,6 +84,10 @@ const Game = {
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
+    r.debug.checkShaderErrors = location.hash.includes("dev");      // asking for the compiler's log stops the page until the graphics chip answers, once for every shader
+    // nearest first, so walls behind furniture are never painted; the big shells (floors, walls, ceilings) after what stands in front of them
+    const far = (o) => o.z + Math.min(12, (o.geometry.boundingSphere || { radius: 0 }).radius * 0.5);
+    r.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || far(a) - far(b) || a.id - b.id);
     Game.renderer = r;
 
     Game.scene = new THREE.Scene();
@@ -140,9 +160,20 @@ const Game = {
     const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.2, 0.62, 1.0);
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (sw, sh) => bloomSize(Math.max(1, Math.round(sw * 0.5)), Math.max(1, Math.round(sh * 0.5)));
+    // three's own version ends by painting the glow over the full-size picture; ours leaves it for the last pass to pick up
+    bloom.render = function (R, write, read) {
+      const q = this.fsQuad, draw = (m, to) => { q.material = m; R.setRenderTarget(to); R.clear(); q.render(R); }, auto = R.autoClear, old = R.getClearColor(this._oldClearColor), al = R.getClearAlpha(), H = this.renderTargetsHorizontal, V = this.renderTargetsVertical, C = this.compositeMaterial.uniforms, B = THREE.UnrealBloomPass;
+      R.autoClear = false; R.setClearColor(this.clearColor, 0); this.highPassUniforms.tDiffuse.value = read.texture; this.highPassUniforms.luminosityThreshold.value = this.threshold; draw(this.materialHighPassFilter, this.renderTargetBright);
+      for (let i = 0, from = this.renderTargetBright; i < this.nMips; i++) { const u = this.separableBlurMaterials[i].uniforms; for (const [dir, to] of [[B.BlurDirectionX, H[i]], [B.BlurDirectionY, V[i]]]) { u.colorTexture.value = from.texture; u.direction.value = dir; draw(this.separableBlurMaterials[i], to); from = to; } }
+      C.bloomStrength.value = this.strength; C.bloomRadius.value = this.radius; draw(this.compositeMaterial, H[0]); R.setClearColor(old, al); R.autoClear = auto;
+    };
     comp.addPass(bloom);
-    comp.addPass(new THREE.OutputPass());
-    const grade = new THREE.ShaderPass(GradeShader);
+    const grade = new THREE.ShaderPass(new THREE.RawShaderMaterial(Object.assign({ depthTest: false, depthWrite: false }, FinishShader))), finish = grade.render;
+    grade.render = function (R, write, read) {
+      const u = this.uniforms, w = read.width, h = read.height, full = R.getDrawingBufferSize(Game._full || (Game._full = new THREE.Vector2())), grow = full.x / w;
+      u.uGlow.value = bloom.enabled ? 1 : 0; u.tGlow.value = bloom.renderTargetsHorizontal[0].texture; u.uSize.value.set(w, h); u.uGrow.value = Math.abs(grow - 1) > 0.004 ? 1 : 0; u.uSharp.value = Math.min(1, 0.45 + Math.max(0, grow - 1) * 1.2); u.toneMappingExposure.value = R.toneMappingExposure;
+      finish.call(this, R, write, read);
+    };
     comp.addPass(grade);
     Game.composer = comp; Game.gtao = gtao; Game.bloom = bloom; Game.grade = grade;
   },
@@ -152,7 +183,7 @@ const Game = {
     Game.camera.aspect = w / h;
     Game.camera.updateProjectionMatrix();
     const pr = Game.retro ? 0.2 : Game.pixelRatio();
-    Game.renderer.setPixelRatio(pr);
+    Game.renderer.setPixelRatio(Game.retro ? pr : Game.screenRatio());      // the canvas matches the screen; only the scene behind it is drawn smaller when it must be
     Game.renderer.setSize(w, h);
     Game.composer.setPixelRatio(pr);
     Game.composer.setSize(w, h);
@@ -164,13 +195,11 @@ const Game = {
     return a < 1 ? Math.min(78, base / Math.pow(a, 0.45)) : base;
   },
 
-  /* how many pixels we can afford: a budget per quality level, never above 1.25x DPR,
-     scaled live by the frame-rate governor in loop() */
+  /* the canvas: the screen's own pixels, within reason (one cheap pass covers it) */
+  screenRatio() { return Math.min(window.devicePixelRatio || 1, Math.max(0.5, Math.sqrt([1.8e6, 2.8e6, 4.2e6][Game.quality] / Math.max(1, window.innerWidth * window.innerHeight)))); },
+  /* the scene: how many pixels we can afford, a budget per quality level, scaled live by the frame-rate governor in loop() */
   pixelRatio() {
-    const dpr = window.devicePixelRatio || 1;
-    const budget = [0.75e6, 1.25e6, 2.1e6][Game.quality] || 2.1e6;
-    const px = Math.max(1, window.innerWidth * window.innerHeight);
-    return Math.max(0.5, Math.min(dpr, 1.25, Math.sqrt(budget / px)) * (Game.renderScale || 1));
+    return Math.max(0.5, Math.min(Game.screenRatio(), Math.sqrt([0.8e6, 1.85e6, 2.6e6][Game.quality] / Math.max(1, window.innerWidth * window.innerHeight))) * (Game.renderScale || 1));
   },
 
   /* 2 — everything (AO, floor reflections, mirror, 8 lights) · 1 — integrated graphics · 0 — phones */
@@ -191,7 +220,10 @@ const Game = {
      two night panoramas: the wet square around the tower at street level, and — from upstairs — a ray-traced
      city under a photographed skyline (see SparshHQ-assets/scripts) */
   buildSky() {
-    const tex = (n) => { const t = Look.fill(new THREE.Texture(Look.night()), `assets/sky/${n}.webp?v=1`, n === "plaza"); t.needsUpdate = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+    // a small copy at once, the full panorama when the line is free
+    const tex = (n) => { const t = new THREE.Texture(Look.night()); let sharp = false; t.needsUpdate = true; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;      // always seen enlarged: smaller copies would never be used
+      const show = (big) => (i) => { if (sharp) return; sharp = big; t.dispose(); t.image = i; t.flipY = !Look.BITMAPS; t.needsUpdate = true; };
+      Look.photo(`assets/sky/${n}_s.webp?v=1`, n === "plaza", show(false)); Look.photo(`assets/sky/${n}.webp?v=2`, false, show(true)); return t; };
     Game.skies = { street: tex("plaza"), city: tex("skyline") };
     Game.sky = new THREE.Mesh(new THREE.SphereGeometry(600, 64, 40), new THREE.MeshBasicMaterial({ map: Game.skies.street, side: THREE.BackSide, fog: false, depthWrite: false }));
     Game.sky.renderOrder = -10; Game.sky.frustumCulled = false; Game.scene.add(Game.sky);
@@ -229,19 +261,64 @@ const Game = {
   },
   /* get a floor's shaders ready off the main thread, for the buffer we draw into — compiled for the screen
      (the default) they'd be a second set that is never used, and the real ones would stall the first frame */
-  warm(F) {
-    const R = Game.renderer, was = R.getRenderTarget(); let set = new Set();
-    R.setRenderTarget(Game.composer.renderTarget1);
-    try { set = (Game.F === F ? R.compile(Game.scene, Game.camera) : R.compile(F.group, Game.camera, Game.scene)) || set; } catch (e) { console.warn("warm:", e); } finally { R.setRenderTarget(was); }
+  async warm(F, slice = 5) {
+    const R = Game.renderer, set = new Set(), here = Game.F === F && Game.player, kids = here ? [...F.group.children, Game.player.root, Game.guide.root] : F.group.children.length > 1 ? [...F.group.children] : [F.group], look = Game.camera, list = []; let t = performance.now();
+    const dig = (o) => { let n = 0; o.traverse(() => n++); if (n > 12 && !o.isMesh && o.children.length > 1) o.children.forEach(dig); else list.push(o); }; kids.forEach(dig);
+    for (const o of list) {      // writing out one shader takes several milliseconds: one or two per frame, so nobody's walk is interrupted
+      const made = R.info.programs.length;
+      const was = R.getRenderTarget(); R.setRenderTarget(Game.composer.renderTarget1);
+      try { for (const m of R.compile(o, look, Game.scene)) set.add(m); for (const m of Game.shades(o)) set.add(m); } catch (e) { console.warn("warm:", e); } finally { R.setRenderTarget(was); }
+      if (performance.now() - t > slice || (slice <= 5 && R.info.programs.length > made)) { await Game.breathe(slice); t = performance.now(); }
+    }
     // three's own compileAsync trips over a material that is thrown away while it waits; this doesn't
-    const t0 = performance.now(), ready = () => { for (const m of set) { const q = R.properties.get(m).currentProgram; if (q && !q.isReady()) return false; } return true; };
-    return new Promise((r) => { const look = () => (ready() || performance.now() - t0 > 6000 ? r() : setTimeout(look, 20)); look(); });
+    const t0 = performance.now(), ready = () => { for (const m of set) { const q = R.properties.get(m).currentProgram; if (q && !q.isReady()) return false; set.delete(m); } return true; };
+    while (!ready() && performance.now() - t0 < 6000) await new Promise((r) => setTimeout(r, 20));
   },
-  /* hand a floor's textures to the graphics card a few at a time instead of all in its first frame */
-  async upload(F) {
+  /* let a frame through: behind the splash just a moment, during play a whole one */
+  breathe: (slice = 5) => new Promise((r) => setTimeout(r, slice > 5 || document.hidden ? 0 : 12)),
+  /* shadows are drawn with shaders of their own, which three only makes when it first needs them. These are their doubles: same
+     settings, same program, made in advance. Returns the doubles; call with the scene's buffer bound */
+  shades(root) {
+    const kept = Game._shades || (Game._shades = new Map()), swap = [], S = Game.scene, fog = S.fog; let set = [];
+    root.traverse((o) => { if (!o.isMesh || !o.castShadow) return; const m = [].concat(o.material)[0], k = [m.alphaTest > 0, m.map ? m.map.channel : "-", m.alphaMap ? 1 : 0, m.side].join();
+      if (!kept.has(k)) kept.set(k, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide][m.side], map: m.map, alphaMap: m.alphaMap, alphaTest: m.alphaTest })); swap.push([o, o.material]); o.material = kept.get(k); });
+    S.fog = null; try { set = Game.renderer.compile(root, Game.camera, S); } finally { S.fog = fog; for (const [o, m] of swap) o.material = m; } return set;      // no frame is drawn in between, so nothing else notices the fog lift
+  },
+  /* something new in the room you're in: shaders ready and pictures handed over first, so it doesn't stall the frame it appears in */
+  async greet(root) { await Game.warm({ group: root }); await Game.upload({ group: root }); },
+  /* the next room, handed to the graphics card a few pieces per frame while you're still in this one: drawn into a stamp nobody
+     sees, by a camera that only sees the pieces whose turn it is */
+  async presend(F) {
+    const S = Game.scene, R = Game.renderer, L = 7, cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100), rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType }), all = []; cam.layers.set(L); cam.position.set(0, 2, 0);
+    for (const o of S.children) if (o.isLight) o.layers.enable(L);      // the count of lamps is part of every shader
+    F.group.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) all.push(o); });
+    for (let i = 0, n = 8; i < all.length && Game.F !== F;) {
+      const some = all.slice(i, i + n), cull = some.map((o) => o.frustumCulled), seen = F.group.visible, was = R.getRenderTarget(), M = R.shadowMap, sh = [M.autoUpdate, M.needsUpdate], t0 = performance.now(); i += n;
+      for (const o of some) { o.layers.enable(L); o.frustumCulled = false; } F.group.visible = true; M.autoUpdate = M.needsUpdate = false;
+      try { R.setRenderTarget(rt); R.render(S, cam); } catch (e) { console.warn("presend:", e); break; }
+      finally { R.setRenderTarget(was); [M.autoUpdate, M.needsUpdate] = sh; F.group.visible = seen; some.forEach((o, k) => { o.layers.disable(L); o.frustumCulled = cull[k]; }); }
+      const ms = performance.now() - t0; n = Math.max(2, Math.min(60, Math.round(n * (ms > 5 ? 0.6 : ms < 2.5 ? 1.5 : 1)))); if (!document.hidden) await new Promise((r) => requestAnimationFrame(r));
+    }
+    rt.dispose();
+  },
+  /* the lens has shaders of its own (glow, grading): start them early too, for the buffers they draw into */
+  prime() {
+    const R = Game.renderer, quad = new THREE.PlaneGeometry(2, 2), was = R.getRenderTarget(), passes = Game.composer.passes.filter((p) => p.enabled), last = passes[passes.length - 1];
+    for (const p of passes) for (const v of Object.values(p).flat()) if (v && v.isShaderMaterial) { R.setRenderTarget(p === last ? null : Game.composer.renderTarget1); try { R.compile(new THREE.Mesh(quad, v), Game.camera); } catch (e) { console.warn("prime:", e); } }
+    const P = Game.pmrem; if (P._cubemapMaterial && P._compileMaterial) { R.setRenderTarget(Game.composer.renderTarget1); P._compileMaterial(P._cubemapMaterial); }      // made at the start for the screen; the room probes draw into a buffer
+    R.setRenderTarget(was);
+  },
+  /* one whole frame behind the splash, with nothing left out: everything the first shots need reaches the graphics card now, not mid-shot */
+  rehearse(F) {
+    const S = Game.scene, all = [], cast = [F.group, Game.player.root, Game.guide.root], seen = cast.map((o) => o.visible); for (const o of cast) o.visible = true; S.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } });
+    try { Game.setSky(F); Game.camera.position.set(4.4, 1.6, 11.7); Game.camera.lookAt(0, 3, 0); Shine.render(); Game.composer.render(); } catch (e) { console.warn("rehearsal:", e); }
+    for (const o of all) o.frustumCulled = true; cast.forEach((o, i) => { o.visible = seen[i]; });
+  },
+  /* hand a floor's textures to the graphics card a few at a time instead of all in its first frame (slice: how long to hold the page each time) */
+  async upload(F, slice = 5) {
     const seen = new Set(), R = Game.renderer;
     F.group.traverse((o) => { for (const m of o.material ? [].concat(o.material) : []) for (const k in m) { const t = m[k]; if (t && t.isTexture && !t.isRenderTargetTexture && t.image && (t.image.width || t.isDataTexture || t.isCompressedTexture)) seen.add(t); } });
-    let t0 = performance.now(); for (const t of seen) { R.initTexture(t); if (performance.now() - t0 > 5) { if (!document.hidden) await new Promise((r) => setTimeout(r, 12)); t0 = performance.now(); } }
+    let t0 = performance.now(), px = 0; for (const t of seen) { R.initTexture(t); px += t.image.width * t.image.height || 0; if (performance.now() - t0 > slice || (slice <= 5 && px > 1e6)) { await Game.breathe(slice); px = 0; t0 = performance.now(); } }
   },
   /* with real bounce in place the stand-in ambient lights step back */
   gi(F, on) {
@@ -335,7 +412,7 @@ const Game = {
     for (const s of F.npcSpecs) {
       s.model = People.resolve(s.model);
       if (People.gltf[s.model]) F.npcs.push(People.npc(F, s));
-      else People.when(s.model).then(() => F.npcs.push(People.npc(F, s))).catch((e) => console.warn("no-show:", s.model, e));
+      else People.when(s.model).then((g) => (Game.F === F || idx === 0 ? Game.upload({ group: g.scene }) : 0)).then(() => F.npcs.push(People.npc(F, s))).catch((e) => console.warn("no-show:", s.model, e));
     }
     Game.bakeAO(F);
     Game.attachDecor(F);
@@ -343,6 +420,8 @@ const Game = {
     Game.buildNav(F);
     Things.dress(F);
     Game.scene.add(F.group);
+    // a floor nobody is on costs nothing: without this every object in the building is worked through on every draw
+    F.group.updateMatrixWorld = function (force) { if (this.visible) THREE.Group.prototype.updateMatrixWorld.call(this, force); };
     Game.floorsBuilt[idx] = F;
     return F;
   },
@@ -421,9 +500,8 @@ const Game = {
     const b = F.bounds, PPM = 20;
     const W = Math.ceil((b.x2 - b.x1) * PPM), H = Math.ceil((b.z2 - b.z1) * PPM);
     const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
-    const c = cv.getContext("2d");
-    c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
-    c.filter = "blur(9px)";
+    const sheet = document.createElement("canvas"); sheet.width = W; sheet.height = H;
+    const c = Look.pen(sheet), out = Look.pen(cv);      // blurred once, all together
     for (const a of F.ao) {
       c.save();
       c.translate((a.x - b.x1) * PPM, (a.z - b.z1) * PPM);
@@ -433,7 +511,7 @@ const Game = {
       c.fillRect(-(a.w * PPM) / 2 - pad, -(a.d * PPM) / 2 - pad, a.w * PPM + pad * 2, a.d * PPM + pad * 2);
       c.restore();
     }
-    c.filter = "none";
+    out.fillStyle = "#000"; out.fillRect(0, 0, W, H); out.filter = "blur(9px)"; out.drawImage(sheet, 0, 0);
     const tex = new THREE.CanvasTexture(cv);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(b.x2 - b.x1, b.z2 - b.z1), new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: tex, transparent: true, opacity: F.aoStrength || 0.45, depthWrite: false }));
     m.rotation.x = -Math.PI / 2;
@@ -1237,7 +1315,7 @@ const Game = {
     const dt = q.length ? q.reduce((a, b) => a + b, 0) / q.length : raw;
     Game.time += dt;
     const t = Game.time;
-    if (Game.state === "loading") { Game.composer.render(); return; }
+    if (Game.state === "loading") return;      // the splash covers everything: leave the graphics chip to the shaders
     Game.updateEnvironment(dt);
     Kit.tickScreens(dt, t);
     if (Game.F) {
@@ -1251,8 +1329,11 @@ const Game = {
     Game.updateMarkers(dt, t);
     Game.updateParticles(dt);
     Game.grade.uniforms.uTime.value = t;
-    if (Game.retro) Game.renderer.render(Game.scene, Game.camera);
-    else { Shine.render(); Game.composer.render(); }
+    if (Game.retro) { Game.renderer.shadowMap.autoUpdate = true; Game.renderer.render(Game.scene, Game.camera); }
+    else {
+      // shadows every other frame: half the drawing they cost, and nobody can tell
+      const S = Game.renderer.shadowMap; S.autoUpdate = false; S.needsUpdate = (Game._beat = !Game._beat) || Game._lightSnap; Shine.render(); Game.composer.render();
+    }
     Game.governor();
   },
 

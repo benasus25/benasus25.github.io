@@ -61,7 +61,7 @@ const People = {
   /* one person's model; resolves once, however many ask */
   load(n) {
     const file = People.resolve(n);
-    return People._wait[file] || (People._wait[file] = Assets.gl().loadAsync(People.BASE + file + ".glb?v=1").then(async (g) => { People.prep(g); if (People.sexOf(file) === "f") await People.women(); People.gltf[file] = g; for (const f of People._due[file] || []) f(g); delete People._due[file]; return g; })
+    return People._wait[file] || (People._wait[file] = Assets.gl().loadAsync(People.BASE + file + ".glb?v=2").then(async (g) => { People.prep(g); if (People.sexOf(file) === "f") await People.women(); else if (file !== People.CAST.visitor) await People.more(); await Game.warm({ group: g.scene }); People.gltf[file] = g; for (const f of People._due[file] || []) f(g); delete People._due[file]; return g; })
       .catch((e) => { delete People._wait[file]; throw e; }));
   },
   _due: {},
@@ -70,21 +70,23 @@ const People = {
     const file = People.resolve(n); if (People.gltf[file]) return Promise.resolve(People.gltf[file]);
     return Object.values(People.CAST).includes(file) ? new Promise((r) => (People._due[file] || (People._due[file] = [])).push(r)) : People.load(n);
   },
+  /* the men's clips come in two parcels (tools/split_moves.py): standing and getting about, which the doors wait for, and all the rest */
+  more() { const get = () => People.loadClips("anims_more", "m"); return People._more || (People._more = get().catch(get).catch((e) => { console.warn("clips:", e); People._more = null; })); },      // not kept if it failed: the next to ask tries again
   /* the women's own clips; if they never arrive, borrow the men's */
   women() {
     const fill = () => { for (const k in People.clips.m) if (!People.clips.f[k]) People.clips.f[k] = People.clips.m[k]; };
-    return People._women || (People._women = People.loadClips("f").then(fill, (e) => { console.warn("clips:", e); fill(); }));
+    return People._women || (People._women = Promise.all([People.loadClips("anims_f", "f").catch((e) => console.warn("clips:", e)), People.more()]).then(fill));
   },
-  async loadClips(sex) {
-    const [g, x] = await Promise.all([Assets.gl().loadAsync(People.BASE + `anims_${sex}.glb?v=1`), sex === "m" ? Assets.gl().loadAsync(People.BASE + "anims_x.glb?v=1") : null]), lib = People.clips[sex];
-    for (const c of [...g.animations, ...(x ? x.animations : [])]) {
+  async loadClips(file, sex) {
+    const g = await Assets.gl().loadAsync(People.BASE + file + ".glb?v=1"), lib = People.clips[sex];
+    for (const c of g.animations) {
       const half = (lo) => new THREE.AnimationClip(c.name + (lo ? "|lo" : "|up"), c.duration, c.tracks.filter((t) => People.LOWER.test(t.name) === lo));
       lib[c.name] = { name: c.name, dur: c.duration, lo: half(true), up: half(false), off: 0 };
     }
     // where in each gait the left heel lands, so blends between gaits stay in step
     const mx = new THREE.AnimationMixer(g.scene), a = new THREE.Vector3(), b = new THREE.Vector3(), L = g.scene.getObjectByName("Bip01_L_Foot"), R = g.scene.getObjectByName("Bip01_R_Foot");
     for (const [name] of People.GAIT[sex]) {
-      const act = mx.clipAction(g.animations.find((c) => c.name === name)); act.play(); let best = -9;
+      const c = g.animations.find((q) => q.name === name); if (!c) continue; const act = mx.clipAction(c); act.play(); let best = -9;
       for (let i = 0; i < 40; i++) {
         act.time = (i / 40) * lib[name].dur; mx.update(0); g.scene.updateMatrixWorld(true);
         const d = L.getWorldPosition(a).z - R.getWorldPosition(b).z; if (d > best) { best = d; lib[name].off = i / 40; }
@@ -93,9 +95,9 @@ const People = {
     }
   },
   async loadEager(onStep) {
-    const jobs = [People.loadClips("m"), ...People.EAGER.map(People.load)];
+    const jobs = [People.loadClips("anims_go", "m"), ...People.EAGER.map(People.load)];
     for (const j of jobs) j.then(() => onStep && onStep(), (e) => { console.warn("person failed to load", e); onStep && onStep(); });
-    await Promise.allSettled(jobs); if (!People.clips.m.idle_neutral_01) await People.loadClips("m"); if (!People.gltf[People.CAST.visitor]) await People.load("visitor");      // the two we can't open without get a second try
+    await Promise.allSettled(jobs); if (!People.clips.m.idle_neutral_01) await People.loadClips("anims_go", "m"); if (!People.gltf[People.CAST.visitor]) await People.load("visitor");      // the two we can't open without get a second try
   },
   /* everyone else, two at a time, in the order you're likely to meet them */
   loadRest() {
@@ -103,6 +105,14 @@ const People = {
     return Promise.all([one(), one()]);
   },
 
+  /* hair is a few hundred flat strips at all angles, and the odd one caught the ceiling lamps like a mirror. Light it as one
+     round head of hair instead: every strip faces out, and shines the way the skull beneath it would */
+  comb(g) {
+    const P = g.attributes.position, N = g.attributes.normal, I = g.index, out = new Float32Array(P.count * 3), v = new THREE.Vector3(), n = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), mid = new THREE.Box3().setFromBufferAttribute(P).getCenter(new THREE.Vector3());
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).sub(mid).normalize(); n.fromBufferAttribute(N, i); if (n.dot(v) < 0) n.negate(); v.multiplyScalar(3).add(n).normalize().toArray(out, i * 3); }
+    for (let i = 0; I && i < I.count; i += 3) { const [p, q, r] = [I.getX(i), I.getX(i + 1), I.getX(i + 2)]; a.fromBufferAttribute(P, p); b.fromBufferAttribute(P, q).sub(a); c.fromBufferAttribute(P, r).sub(a); if (b.cross(c).dot(a.sub(mid)) < 0) { I.setX(i + 1, r); I.setX(i + 2, q); } }
+    g.setAttribute("normal", new THREE.BufferAttribute(out, 3));
+  },
   /* skin, hair and cloth respond to light differently */
   prep(g) {
     Assets.slim(g.scene);
@@ -116,7 +126,7 @@ const People = {
         p.sheen = s.name === "head" ? 0.12 : 0.25; p.sheenRoughness = 0.5; p.sheenColor = new THREE.Color(s.name === "head" ? 0xffb9a0 : 0x8f98a8).multiplyScalar(0.35);
         p.envMapIntensity = s.name === "head" ? 0.75 : 0.85; p.normalScale.setScalar(s.name === "head" ? 0.8 : 1);
         m.material = p;
-      } else { s.roughness = 0.58; s.metalness = 0; s.alphaTest = 0.4; s.side = THREE.DoubleSide; s.envMapIntensity = 0.5; }
+      } else { s.roughness = 0.72; s.metalness = 0; s.alphaTest = 0.4; s.side = THREE.DoubleSide; s.envMapIntensity = 0.4; if (s.name === "hair") People.comb(m.geometry); }
       for (const k of ["map", "normalMap"]) if (m.material[k]) m.material[k].anisotropy = 8;
     });
   },
@@ -143,7 +153,8 @@ const People = {
     const act = (clip) => {
       let a = acts.get(clip);
       if (!a) {
-        const c = lib[clip] || lib.idle_neutral_01; a = { clip: c, t: 0, w: { lo: 0, up: 0 }, lo: mixer.clipAction(c.lo), up: mixer.clipAction(c.up) };
+        const c = lib[clip]; if (!c) return act("idle_neutral_01");      // still on its way: stand easy until it's here
+        a = { clip: c, t: 0, w: { lo: 0, up: 0 }, lo: mixer.clipAction(c.lo), up: mixer.clipAction(c.up) };
         for (const h of ["lo", "up"]) { a[h].timeScale = 0; a[h].setEffectiveWeight(0); }
         acts.set(clip, a);
       }
