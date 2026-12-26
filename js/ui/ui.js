@@ -7,6 +7,19 @@
 const UI = {
   els: {}, sayTimer: null, promptShown: null,
 
+  /* the browser builds its own shaders for frosted glass, shadows and fades the first time a panel shows, and the picture waits
+     for them. So every panel is shown once, as a copy, behind the splash (which lets a trace through, or nothing under it is drawn) */
+  async rehearse() {
+    const root = document.getElementById("ui"), sp = document.getElementById("splash"), box = document.createElement("div"), frame = () => new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 120); });
+    if (!root || !sp) return; box.setAttribute("aria-hidden", "true"); box.inert = true;
+    for (const id of ["hud-btns", "hud-floor", "intro", "nowplaying", "tryhint", "tutorial", "tip", "titlecard", "prompt", "subtitle", "panel", "chat", "modal-wrap", "dir", "caption", "act"]) {
+      const el = document.getElementById(id); if (!el) continue; const c = el.cloneNode(true); c.classList.remove("hidden", "closed"); c.classList.add("show", "on"); if (!c.textContent.trim()) c.textContent = "◆ Sparsh HQ";
+      c.style.transition = "none"; for (const o of c.querySelectorAll("*")) o.style.opacity = 1; box.appendChild(c);
+    }
+    sp.style.transition = "none"; sp.style.opacity = 0.99; root.appendChild(box);
+    try { for (const o of [0.5, 1]) { for (const c of box.children) c.style.setProperty("opacity", o, "important"); await frame(); await frame(); await frame(); } } finally { box.remove(); sp.style.opacity = ""; await frame(); sp.style.transition = ""; }
+  },
+
   init() {
     // phones and tablets: a coarse pointer and no hover (a touchscreen laptop keeps the desktop controls)
     UI.touch = matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && !matchMedia("(pointer: fine)").matches);

@@ -222,14 +222,15 @@ const Game = {
   buildSky() {
     // a small copy at once, the full panorama when the line is free
     const tex = (n) => { const t = new THREE.Texture(Look.night()); let sharp = false; t.needsUpdate = true; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;      // always seen enlarged: smaller copies would never be used
-      const show = (big) => (i) => { if (sharp) return; sharp = big; t.dispose(); t.image = i; t.flipY = !Look.BITMAPS; t.needsUpdate = true; };
+      const show = (big) => (i) => { if (sharp) return; sharp = big; return Look.show(t, i); };
       Look.photo(`assets/sky/${n}_s.webp?v=1`, n === "plaza", show(false)); Look.photo(`assets/sky/${n}.webp?v=2`, false, show(true)); return t; };
     Game.skies = { street: tex("plaza"), city: tex("skyline") };
     Game.sky = new THREE.Mesh(new THREE.SphereGeometry(600, 64, 40), new THREE.MeshBasicMaterial({ map: Game.skies.street, side: THREE.BackSide, fog: false, depthWrite: false }));
     Game.sky.renderOrder = -10; Game.sky.frustumCulled = false; Game.scene.add(Game.sky);
   },
+  skyOf: (F) => Game.skies[F.idx === "P" || F.idx === 0 ? "street" : "city"],
   setSky(F) {
-    const street = F.idx === "P" || F.idx === 0, m = Game.sky.material; m.map = Game.skies[street ? "street" : "city"];
+    const street = F.idx === "P" || F.idx === 0, m = Game.sky.material; m.map = Game.skyOf(F);
     m.color.setScalar((street ? 0.62 : 1.15) * (F.mood.sky || 1)); Game.sky.rotation.y = F.skyTurn !== undefined ? F.skyTurn : street ? 0.95 : 0.4; Game.sky.position.y = street ? 0 : 6;
   },
 
@@ -262,43 +263,65 @@ const Game = {
   /* get a floor's shaders ready off the main thread, for the buffer we draw into — compiled for the screen
      (the default) they'd be a second set that is never used, and the real ones would stall the first frame */
   async warm(F, slice = 5) {
-    const R = Game.renderer, set = new Set(), here = Game.F === F && Game.player, kids = here ? [...F.group.children, Game.player.root, Game.guide.root] : F.group.children.length > 1 ? [...F.group.children] : [F.group], look = Game.camera, list = []; let t = performance.now();
-    const dig = (o) => { let n = 0; o.traverse(() => n++); if (n > 12 && !o.isMesh && o.children.length > 1) o.children.forEach(dig); else list.push(o); }; kids.forEach(dig);
-    for (const o of list) {      // writing out one shader takes several milliseconds: one or two per frame, so nobody's walk is interrupted
-      const made = R.info.programs.length;
-      const was = R.getRenderTarget(); R.setRenderTarget(Game.composer.renderTarget1);
-      try { for (const m of R.compile(o, look, Game.scene)) set.add(m); for (const m of Game.shades(o)) set.add(m); } catch (e) { console.warn("warm:", e); } finally { R.setRenderTarget(was); }
-      if (performance.now() - t > slice || (slice <= 5 && R.info.programs.length > made)) { await Game.breathe(slice); t = performance.now(); }
-    }
-    // three's own compileAsync trips over a material that is thrown away while it waits; this doesn't
-    const t0 = performance.now(), ready = () => { for (const m of set) { const q = R.properties.get(m).currentProgram; if (q && !q.isReady()) return false; set.delete(m); } return true; };
-    while (!ready() && performance.now() - t0 < 6000) await new Promise((r) => setTimeout(r, 20));
+    const R = Game.renderer, here = Game.F === F && Game.player, list = (here ? [F.group, Game.player.root, Game.guide.root] : [F.group]).flatMap(Game.kinds), all = [], programs = R.info.programs;
+    const some = (ms) => {      // write shaders until time is up; during play, never more than one object's at a time
+      const n = programs.length, t = performance.now(), was = R.getRenderTarget(); R.setRenderTarget(Game.composer.renderTarget1);
+      try { while (list.length && performance.now() - t < ms && (slice > 5 || programs.length === n)) { const o = list.shift(); R.compile({ traverseVisible() {}, traverse(f) { f(o); } }, Game.camera, Game.scene); if (o.isMesh && o.castShadow) Game.shade(o); } }
+      catch (e) { console.warn("warm:", e); } finally { R.setRenderTarget(was); } return programs.slice(n);
+    };
+    const built = async (set) => { const t = performance.now(); const gone = () => R.getContext().isContextLost(); while (!gone() && !set.every((p) => p.isReady()) && performance.now() - t < 6000) await new Promise((r) => setTimeout(r, 12)); if (!gone()) for (const p of set) { p.getUniforms(); p.getAttributes(); } };      // asked for now, not at the first draw
+    if (slice > 5) { while (list.length) { all.push(...some(slice)); await new Promise((r) => setTimeout(r, 0)); } return built(all); }
+    while (list.length) {
+      const free = Game._smith; let done; Game._smith = new Promise((r) => (done = r)); await free;
+      try { const fresh = await Game.turn(() => some(2.5)); if (fresh.length) await built(fresh); } finally { done(); }
+    }      // building one keeps a processor core busy for a fifth of a second. Eight at once is a stutter; one at a time nobody notices
   },
-  /* let a frame through: behind the splash just a moment, during play a whole one */
-  breathe: (slice = 5) => new Promise((r) => setTimeout(r, slice > 5 || document.hidden ? 0 : 12)),
-  /* shadows are drawn with shaders of their own, which three only makes when it first needs them. These are their doubles: same
-     settings, same program, made in advance. Returns the doubles; call with the scene's buffer bound */
-  shades(root) {
-    const kept = Game._shades || (Game._shades = new Map()), swap = [], S = Game.scene, fog = S.fog; let set = [];
-    root.traverse((o) => { if (!o.isMesh || !o.castShadow) return; const m = [].concat(o.material)[0], k = [m.alphaTest > 0, m.map ? m.map.channel : "-", m.alphaMap ? 1 : 0, m.side].join();
-      if (!kept.has(k)) kept.set(k, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide][m.side], map: m.map, alphaMap: m.alphaMap, alphaTest: m.alphaTest })); swap.push([o, o.material]); o.material = kept.get(k); });
-    S.fog = null; try { set = Game.renderer.compile(root, Game.camera, S); } finally { S.fog = fog; for (const [o, m] of swap) o.material = m; } return set;      // no frame is drawn in between, so nothing else notices the fog lift
+  morphs(o) { const m = o.geometry && o.geometry.morphAttributes, p = m && (m.position || m.normal || m.color); return p ? [p.length, !!m.normal, !!m.color].join(":") : 0; },
+  /* one object for each shader there may be: same material on the same sort of object, same shader */
+  kinds(root) {
+    const seen = new Set(), out = [];
+    root.traverse((o) => { if (!o.material || !(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return; const g = o.geometry ? o.geometry.attributes : {}, k = [[].concat(o.material).map((m) => m.uuid), o.type, o.isInstancedMesh, !!o.instanceColor, o.castShadow, g.color && g.color.itemSize, !!g.tangent, !!g.uv1, Game.morphs(o)].join(); if (!seen.has(k)) { seen.add(k); out.push(o); } }); return out;
+  },
+  /* backstage: everything that has to be made ready while someone is walking about queues here, one short job after each frame,
+     never two at once — except small pieces of pictures (px says how large), of which two fit when frames are on time. turn(job) resolves when the job has had its go */
+  _jobs: [], _job: false, _beatAt: 0,
+  turn(fn, px = 0) {
+    if (!Game._stage) Game._stage = setInterval(() => { if (performance.now() - Game._beatAt > 150) Game.backstage(); }, 40);      // a hidden tab draws no frames: carry on without them
+    return new Promise((ok, no) => Game._jobs.push([fn, ok, no, px]));
+  },
+  backstage(gap = 40) {
+    for (let room = gap < 12 ? 2.7e5 : gap < 21 ? 5.5e5 : 0, n = 0; !Game._job && Game._jobs.length && (!n || (Game._jobs[0][3] && Game._jobs[0][3] <= room)); n++) { room -= Game._jobs[0][3] || 1e9; Game.act(...Game._jobs.shift()); }
+  },
+  act(fn, ok, no) {
+    let give = 0; const done = () => { clearTimeout(give); Game._job = false; }; Game._job = true;
+    let r; try { r = fn(); } catch (e) { done(); no(e); return; } if (r && r.then) { give = setTimeout(done, 5000); r.then((v) => { done(); ok(v); }, (e) => { done(); no(e); }); } else { done(); ok(r); }      // one that never answers doesn't hold up the rest
+  },
+  /* shadows are drawn with shaders of their own, which three only makes when it first needs them. This is a double: same settings,
+     same program, made in advance. Call with the scene's buffer bound */
+  shade(o) {
+    const kept = Game._shades || (Game._shades = new Map()), S = Game.scene, fog = S.fog, own = o.material, m = [].concat(own)[0], k = [m.alphaTest > 0, m.map ? m.map.channel : "-", m.alphaMap ? 1 : 0, m.side].join(), kk = [k, o.isSkinnedMesh, o.isInstancedMesh, Game.morphs(o)].join();
+    if (kept.has(kk)) return; kept.set(kk, 1);
+    if (!kept.has(k)) kept.set(k, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide][m.side], map: m.map, alphaMap: m.alphaMap, alphaTest: m.alphaTest }));
+    o.material = kept.get(k); S.fog = null; try { Game.renderer.compile({ traverseVisible() {}, traverse(f) { f(o); } }, Game.camera, S); } finally { S.fog = fog; o.material = own; }      // no frame is drawn in between, so nothing else notices the fog lift
   },
   /* something new in the room you're in: shaders ready and pictures handed over first, so it doesn't stall the frame it appears in */
   async greet(root) { await Game.warm({ group: root }); await Game.upload({ group: root }); },
   /* the next room, handed to the graphics card a few pieces per frame while you're still in this one: drawn into a stamp nobody
      sees, by a camera that only sees the pieces whose turn it is */
   async presend(F) {
-    const S = Game.scene, R = Game.renderer, L = 7, cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100), rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType }), all = []; cam.layers.set(L); cam.position.set(0, 2, 0);
+    await Game.send([Game.skyOf(F)]);      // what's outside its windows, too
+    const S = Game.scene, R = Game.renderer, L = 7, cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100), own = Game.composer.renderTarget1, rt = new THREE.WebGLRenderTarget(16, 16, { type: own.texture.type, samples: own.samples }), all = [];      // the same sort of buffer as the real one: graphics drivers finish a shader for the buffer it draws into
+     cam.layers.set(L); cam.position.set(0, 2, 0);
     for (const o of S.children) if (o.isLight) o.layers.enable(L);      // the count of lamps is part of every shader
     F.group.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) all.push(o); });
-    for (let i = 0, n = 8; i < all.length && Game.F !== F;) {
+    for (let i = 0, n = 8, stop = false; i < all.length && Game.F !== F && !stop;) await Game.turn(() => {
+      if (Game.F === F) return;
       const some = all.slice(i, i + n), cull = some.map((o) => o.frustumCulled), seen = F.group.visible, was = R.getRenderTarget(), M = R.shadowMap, sh = [M.autoUpdate, M.needsUpdate], t0 = performance.now(); i += n;
       for (const o of some) { o.layers.enable(L); o.frustumCulled = false; } F.group.visible = true; M.autoUpdate = M.needsUpdate = false;
-      try { R.setRenderTarget(rt); R.render(S, cam); } catch (e) { console.warn("presend:", e); break; }
+      try { R.setRenderTarget(rt); R.render(S, cam); } catch (e) { console.warn("presend:", e); stop = true; }
       finally { R.setRenderTarget(was); [M.autoUpdate, M.needsUpdate] = sh; F.group.visible = seen; some.forEach((o, k) => { o.layers.disable(L); o.frustumCulled = cull[k]; }); }
-      const ms = performance.now() - t0; n = Math.max(2, Math.min(60, Math.round(n * (ms > 5 ? 0.6 : ms < 2.5 ? 1.5 : 1)))); if (!document.hidden) await new Promise((r) => requestAnimationFrame(r));
-    }
+      const ms = performance.now() - t0; n = Math.max(2, Math.min(60, Math.round(n * (ms > 4 ? 0.6 : ms < 2 ? 1.5 : 1))));
+    });
     rt.dispose();
   },
   /* the lens has shaders of its own (glow, grading): start them early too, for the buffers they draw into */
@@ -315,10 +338,52 @@ const Game = {
     for (const o of all) o.frustumCulled = true; cast.forEach((o, i) => { o.visible = seen[i]; });
   },
   /* hand a floor's textures to the graphics card a few at a time instead of all in its first frame (slice: how long to hold the page each time) */
+  pics(o) { const out = []; for (const m of o.material ? [].concat(o.material) : []) for (const k in m) { const t = m[k]; if (t && t.isTexture && !t.isRenderTargetTexture && t.image && (t.image.width || t.isDataTexture || t.isCompressedTexture)) out.push(t); } return out; },
+  sent(t) { const q = Game.renderer.properties.get(t); return !!q.__webglTexture && q.__version === t.version && !Game._feeding.has(t.source); },
   async upload(F, slice = 5) {
-    const seen = new Set(), R = Game.renderer;
-    F.group.traverse((o) => { for (const m of o.material ? [].concat(o.material) : []) for (const k in m) { const t = m[k]; if (t && t.isTexture && !t.isRenderTargetTexture && t.image && (t.image.width || t.isDataTexture || t.isCompressedTexture)) seen.add(t); } });
-    let t0 = performance.now(), px = 0; for (const t of seen) { R.initTexture(t); px += t.image.width * t.image.height || 0; if (performance.now() - t0 > slice || (slice <= 5 && px > 1e6)) { await Game.breathe(slice); px = 0; t0 = performance.now(); } }
+    const seen = new Set(), later = new Set(), R = Game.renderer, walk = (o, prop) => { prop = prop || !!o.userData.prop; for (const t of Game.pics(o)) (prop ? later : seen).add(t); for (const c of o.children) walk(c, prop); }; walk(F.group); for (const t of later) seen.add(t);      // the room itself, then what stands in it
+    if (slice > 5) { let t0 = performance.now(); for (const t of seen) { R.initTexture(t); if (performance.now() - t0 > slice) { await new Promise((r) => setTimeout(r, 0)); t0 = performance.now(); } } return; }
+    const lane = F.idx !== undefined ? "_hall" : "_cast", free = Game[lane]; let done; Game[lane] = new Promise((r) => (done = r)); await free;      // the next room and the people in it share the line, one of each at a time
+    try { await Game.send([...seen]); } finally { done(); }
+  },
+  async send(list) {
+    const R = Game.renderer, todo = list.filter((t) => !Game.sent(t));      // most are there already
+    const big = (t) => t.image.width * t.image.height > 3e5, small = todo.filter((t) => !big(t));
+    while (small.length) await Game.turn(() => { for (let px = 0; small.length && px < 2e5;) { const t = small.shift(); R.initTexture(t); px += t.image.width * t.image.height || 0; } }, 2.6e5);
+    const rest = todo.filter(big), one = async () => { while (rest.length) await Game.feed(rest.shift()); }; await Promise.all([one(), one(), one()]);      // three under way at a time, so a strip is always waiting for the next frame
+  },
+  /* someone quick can be in a room before all of it is on the graphics card. Whatever is still missing steps in as soon as it is,
+     nearest first, instead of everything at once in one long frame */
+  async late(F) {
+    const half = (o) => { if (o.userData.prop) return; for (const t of Game.pics(o)) if (Game._feeding.has(t.source)) t.needsUpdate = true; o.children.forEach(half); }; half(F.group);      // a wall can't wait: one that's half way goes up whole
+    const wait = [], v = new THREE.Vector3(); F.group.traverse((g) => { if (!g.userData.prop) return; const own = []; g.traverse((o) => { if (o.isMesh && o.layers.isEnabled(0) && Game.pics(o).some((t) => !Game.sent(t))) own.push(o); }); if (own.length) wait.push([g, own]); });
+    if (!wait.length) return; for (const [, own] of wait) for (const o of own) o.layers.disable(0);
+    const p = Game.player, far = ([g]) => { g.getWorldPosition(v); return Math.hypot(v.x - p.x, v.z - p.z); }, show = (own) => { for (const o of own) o.layers.enable(0); };
+    await Promise.resolve();      // you're standing at the door by now
+    try { for (const w of wait) w.push(far(w)); wait.sort((a, b) => a[2] - b[2]); for (const [g, own] of wait) { if (Game.F === F) { await Game.warm({ group: g }); await Game.send(own.flatMap(Game.pics)); } show(own); } }
+    catch (e) { console.warn("late:", e); } finally { for (const [, own] of wait) show(own); }
+  },
+  _feeding: new Map(), _home: new WeakMap(),
+  feed(t) {
+    const F = Game._feeding, s = t.source, on = F.get(s), h = Game._home.get(s), join = () => Game.turn(() => Game.renderer.initTexture(t)); if (on) return on.then(join);
+    if (h && h.source === s && Game.renderer.properties.get(h).__webglTexture) return join();      // the same picture is there already, under another name
+    Game._home.set(s, t); const p = Game.strips(t).finally(() => { if (F.get(s) === p) F.delete(s); }); F.set(s, p); return p;
+  },
+  /* one large picture, handed to the graphics card in strips, one a frame: a whole one at once is a dropped frame */
+  async strips(t) {
+    const R = Game.renderer, gl = R.getContext(), i = t.image, w = i.width, h = i.height, bit = typeof ImageBitmap === "function" && i instanceof ImageBitmap, flip = t.flipY && !bit, mips = t.generateMipmaps, n = Math.ceil(h / Math.ceil((w * h) / 2.7e5));
+    if (!Look.BITMAPS || !(bit || i instanceof HTMLCanvasElement) || w * h <= 3e5 || !t.version || t.format !== THREE.RGBAFormat || t.type !== THREE.UnsignedByteType) return Game.turn(() => R.initTexture(t));
+    try {
+      await Game.turn(() => { t.source.dataReady = false; try { R.initTexture(t); } finally { t.source.dataReady = true; } }, 1e5);      // room for it, nothing in it yet
+      const cut = (y) => createImageBitmap(i, 0, y, w, Math.min(n, h - y), { imageOrientation: flip ? "flipY" : "none", premultiplyAlpha: "none", colorSpaceConversion: "none" }).then((b) => [y, b]);
+      const some = (y) => { const out = []; for (let k = 0; k < 4 && y + k * n < h; k++) out.push(cut(y + k * n)); return Promise.all(out); };      // cut four ahead, so there's always one waiting for a frame
+      for (let y = 0, next = some(0); y < h; y += 4 * n) { const now = await next; next = some(y + 4 * n); await Promise.all(now.map(([y, b]) => Game.turn(() => {
+        // by hand: three's own copy asks the graphics chip four questions first, and waits for the answers
+        const k = b.height, to = R.properties.get(t).__webglTexture; if (!to) { b.close(); t.needsUpdate = true; return; }      // the room was left and its pictures let go
+        R.state.bindTexture(gl.TEXTURE_2D, to); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, flip ? h - y - k : y, w, k, gl.RGBA, gl.UNSIGNED_BYTE, b); if (mips && y + k >= h) gl.generateMipmap(gl.TEXTURE_2D); R.state.unbindTexture(); b.close();
+      }, w * b.height))); }
+    } catch (e) { console.warn("feed:", e); t.needsUpdate = true; }
   },
   /* with real bounce in place the stand-in ambient lights step back */
   gi(F, on) {
@@ -328,11 +393,13 @@ const Game = {
   },
   rest(old, now) {
     const T = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "alphaMap", "clearcoatMap"], each = (g, fn) => g.traverse((o) => { if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) for (const k of T) if (m[k]) fn(m[k]); });
-    const keep = new Set(); each(now.group, (t) => keep.add(t)); if (Game.player) each(Game.player.root, (t) => keep.add(t)); each(old.group, (t) => { if (!keep.has(t)) t.dispose(); });
+    const keep = new Set(); each(now.group, (t) => keep.add(t)); if (Game.player) each(Game.player.root, (t) => keep.add(t));
+    const street = (F) => F.idx === "P" || F.idx === 0; if (!UI.touch && street(old) && street(now)) { Game._door = old; return; }      // one step apart: both stay ready
+    for (const F of new Set([old, Game._door])) if (F && F !== now) each(F.group, (t) => { if (!keep.has(t)) t.dispose(); }); Game._door = null;
   },
   settle(F) {
     if (F.settling) return; F.settling = true;
-    Promise.all(F.pending || []).then(() => new Promise((r) => setTimeout(r, 120))).then(() => Game.warm(F)).then(() => Game.upload(F))
+    Promise.all(F.pending || []).then(() => new Promise((r) => setTimeout(r, 120))).then(() => Game.warm(F)).then(() => Game.upload(F)).then(() => F.lating)      // the light is measured with all the furniture in
       .then(() => { if (Game.F === F) { Game._lightSnap = true; Game.updateLights(0.016); return Game.probe(F); } })
       .catch((e) => console.warn("settle:", e)).then(() => { F.settled = Game.F === F; F.settling = false; });      // left early: finish the job next time
   },
@@ -434,7 +501,7 @@ const Game = {
     F.group.visible = true;
     Game.F = F;
     Game.applyMood(F.mood || {});
-    if (left && left !== F) Game.rest(left, F);
+    if (left && left !== F) { Game.rest(left, F); if (Assets.opened) F.lating = Game.late(F); }
     Game.setSky(F); Game.scene.environment = F.env ? F.env.texture : Game.studio; Game.gi(F, !!F.env);
     if (!F.env) Game.settle(F);
     const sp = opts.spawn || F.spawn;
@@ -1334,6 +1401,7 @@ const Game = {
       // shadows every other frame: half the drawing they cost, and nobody can tell
       const S = Game.renderer.shadowMap; S.autoUpdate = false; S.needsUpdate = (Game._beat = !Game._beat) || Game._lightSnap; Shine.render(); Game.composer.render();
     }
+    { const n = performance.now(), gap = n - Game._beatAt; Game._beatAt = n; Game.backstage(gap); }
     Game.governor();
   },
 

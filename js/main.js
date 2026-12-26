@@ -51,7 +51,7 @@
       for (let k = 0; k < CONTENT.floors.length; k++) { await tick(); try { Game.build(k).group.visible = false; } catch (e) { console.warn("floor", k, "didn't build:", e); } did(); }      // the lift copes with a missing floor
       await Promise.all([cast0, here]);
       Game.createActors(); status.textContent = "Switching the lights on…"; clearTimeout(due); Game.applyMood(F.mood || {});
-      for (const o of [Game.player.root, Game.guide.root]) Game.warm({ group: o }, 40); await Game.warm(F, 40); await Game.upload(F, 40); await tick(); Game.rehearse(F); progress(1); People.more(); Assets.open(); const cast = People.loadRest(), soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 15000))]);
+      for (const o of [Game.player.root, Game.guide.root]) Game.warm({ group: o }, 40); await Game.warm(F, 40); await Game.upload(F, 40); await tick(); AudioSys.open(); await tick(); await UI.rehearse(); Game.rehearse(F); progress(1); People.more(); Assets.open(); const cast = People.loadRest(), soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 15000))]);
       // then, one floor at a time as its furniture lands: shaders for all, textures for the lobby next door
       Game.warming = true;
       (async () => { for (let k = 0; k < CONTENT.floors.length; k++) { const F = Game.floorsBuilt[k]; if (!F) continue; if (k === 1) await soon(cast); await soon(Promise.allSettled(F.pending || [])); await Game.warm(F); if (k === 0) { await Game.upload(F); await Game.presend(F); } } if (Game.floorsBuilt[0]) await Game.warm(Game.floorsBuilt[0]); })().catch((e) => console.warn("warm-up:", e)).then(() => { Game.warming = false; });

@@ -29,12 +29,18 @@ Object.assign(Look, {
     const i = new Image(); i.decoding = "async"; if (first) i.fetchPriority = "high"; i.onerror = no;
     i.onload = () => { const go = () => ok(i); if (i.decode) i.decode().then(go, go); else go(); setTimeout(go, 1500); }; i.src = url;      // a hidden tab may never answer
   }),
-  /* once you're walking about, new pictures go up one a frame, however many land together */
-  _up: [], queue(go) { if (!Assets.opened) return go(); Look._up.push(go); if (Look._up.length === 1) { const next = () => { Look._up[0](); Look._up.shift(); if (Look._up.length) setTimeout(next, 16); }; setTimeout(next, 0); } },
-  /* load a picture into a texture, and into any copies made of it meanwhile (the size changes, so each needs fresh storage) */
+  /* load a picture into a texture, and into any copies made of it meanwhile. Once you're walking about, it's on the graphics card
+     before anything shows it (Game.feed), and then changes over from the plain colour at once. Rooms nobody is near wait their turn */
   fill(t, url, first) {
     const all = [t], clone = t.clone; t.clone = function () { const k = clone.call(this); all.push(k); return k; };
-    Look.photo(url, first, (i) => Look.queue(() => { for (const k of all) { k.dispose(); k.flipY = !Look.BITMAPS; } t.image = i; for (const k of all) k.needsUpdate = true; delete t.clone; })); return t;
+    Look.photo(url, first, (i) => Look.show(t, i, all).then(() => { delete t.clone; })); return t;
+  },
+  async show(t, i, all = [t]) {
+    const s = new THREE.Source(i); s.needsUpdate = true;
+    let k = null; const on = Assets.opened ? all.filter((x) => Game.renderer.properties.get(x).__webglTexture) : [];
+    if (on.length) { k = THREE.Texture.prototype.clone.call(t); k.source = s; k.flipY = !Look.BITMAPS; k.version = 1; await Game.feed(k); }
+    for (const x of all) { x.dispose(); x.flipY = !Look.BITMAPS; x.source = s; x.version++; }
+    if (k) { for (const x of on) Game.renderer.initTexture(x); Game._home.set(s, on[0]); k.dispose(); }      // handed over; the stand-in lets go
   },
   tex(name, srgb) {
     const k = name; if (Look._tex[k]) return Look._tex[k];
@@ -86,7 +92,7 @@ const Furn = {
   turn(job) { return new Promise((ok, no) => { const go = () => { Furn._n++; job().then(ok, no).finally(() => { Furn._n--; if (Furn._q.length) Furn._q.shift()(); }); }; if (Furn._n < 6) go(); else Furn._q.push(go); }); },
   /* see-through glass the cheap way: a "transmission" material makes the engine draw the whole room a second time, every frame */
   glass(s) { return new THREE.MeshStandardMaterial({ name: s.name, color: s.color.clone().multiplyScalar(1.25), map: s.map, normalMap: s.normalMap, roughness: Math.min(s.roughness, 0.14), metalness: 0, transparent: true, opacity: 0.34, envMapIntensity: 2.1, side: THREE.DoubleSide, depthWrite: false }); },
-  load(name) { return Furn._wait[name] || (Furn._wait[name] = new Promise((ok, no) => { const now = Assets.now; Assets.ask(() => Furn.turn(() => Assets.gl().loadAsync(`assets/props/${name}.glb?v=3`)).then(ok, no), now); }).then((g) => { Assets.slim(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; if (m.material.transmission > 0) { m.material = Furn.glass(m.material); m.castShadow = false; } for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
+  load(name) { return Furn._wait[name] || (Furn._wait[name] = new Promise((ok, no) => { const now = Assets.now; Assets.ask(() => Furn.turn(() => Assets.gl().loadAsync(`assets/props/${name}.glb?v=3`)).then(ok, no), now); }).then((g) => { Assets.slim(g.scene); Assets.plain(g.scene); g.scene.traverse((m) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; if (m.material.transmission > 0) { m.material = Furn.glass(m.material); m.castShadow = false; } for (const k of ["map", "normalMap", "roughnessMap"]) if (m.material[k]) m.material[k].anisotropy = 2; if (m.material.alphaMode === "BLEND" || (m.material.transparent && /plant|pachira|anthurium|calathea|leaf/i.test(name + m.material.name))) { m.material.transparent = false; m.material.alphaTest = 0.5; m.material.depthWrite = true; m.material.side = THREE.DoubleSide; } } }); return (Furn.gltf[name] = g.scene); }, (e) => { delete Furn._wait[name]; throw e; })); },
   /* put(F, name, x, z, ry, { y, s, sx, collide, pad, parent, dye }) → group; its size is known at once, the model arrives when it's loaded */
   put(F, name, x, z, ry = 0, o = {}) {
     const p = PROPS[name], g = new THREE.Group(); if (!p) { console.warn("no such prop:", name); return g; }

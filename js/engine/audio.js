@@ -21,8 +21,10 @@ const AudioSys = {
     7: { root: 50, chords: [[0, 4, 7, 11], [5, 9, 12, 16], [2, 5, 9], [7, 11, 14]], wave: "triangle", bar: 4000, cutoff: 900, arp: 0.2 },// penthouse: slow, Zimmer-ish
   },
 
-  init() {
-    if (AudioSys.started) return;
+  /* opening the sound device takes a while, so it's done behind the splash; browsers keep it silent until the first click */
+  init() { AudioSys.open(); if (!AudioSys.ctx || AudioSys.started) return; if (AudioSys.ctx.state === "suspended") AudioSys.ctx.resume().catch(() => 0); AudioSys.started = true; },
+  open() {
+    if (AudioSys.ctx) return;
     try { AudioSys.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
     const c = AudioSys.ctx;
     AudioSys.master = c.createGain(); AudioSys.master.gain.value = 0.9; AudioSys.master.connect(c.destination);
@@ -36,7 +38,6 @@ const AudioSys = {
     AudioSys.rainGain = c.createGain(); AudioSys.rainGain.gain.value = 0;
     src.connect(bp); bp.connect(AudioSys.rainGain); AudioSys.rainGain.connect(AudioSys.master);
     src.start();
-    AudioSys.started = true;
   },
 
   midi(n) { return 440 * Math.pow(2, (n - 69) / 12); },

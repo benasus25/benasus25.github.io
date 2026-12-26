@@ -32,6 +32,12 @@ swap("opaque_fragment", "gl_FragColor = vec4( outgoingLight, diffuseColor.a );",
 swap("lights_fragment_begin", "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );",
   "if ( directLight.visible ) { RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight ); }");
 
+/* 4. The lamps as a loop, not written out one after another: a third less for the browser to build, same light. (None of them casts a
+   shadow here; if one ever should, this has to go.) And the light from all round is one look-up, which three does twice */
+{ const k = "lights_fragment_begin", s = C[k], a = s.indexOf("#pragma unroll_loop_start"), b = s.indexOf("#pragma unroll_loop_end", a); let q = s.slice(a, b).replace("#pragma unroll_loop_start", "").replace(/#if defined\( USE_SHADOWMAP \)[\s\S]*?#endif/, "");
+  if (q.includes("NUM_POINT_LIGHTS") && !q.includes("#")) C[k] = s.slice(0, a) + q + s.slice(b + "#pragma unroll_loop_end".length); else console.warn("shader patch missed: lamps"); }
+swap("envmap_physical_pars_fragment", "textureCubeUV( envMap, envMapRotation * worldNormal, 1.0 )", "vec4( bilinearCubeUV( envMap, envMapRotation * worldNormal, cubeUV_m0 ), 1.0 )");
+
 window.THREE = Object.assign({}, T, {
   GLTFLoader, MeshoptDecoder, Reflector, RoomEnvironment, EffectComposer, RenderPass, ShaderPass,
   UnrealBloomPass, OutputPass, GTAOPass, SMAAPass, VignetteShader,

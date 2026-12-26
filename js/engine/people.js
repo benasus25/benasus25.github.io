@@ -78,15 +78,19 @@ const People = {
     return People._women || (People._women = Promise.all([People.loadClips("anims_f", "f").catch((e) => console.warn("clips:", e)), People.more()]).then(fill));
   },
   async loadClips(file, sex) {
-    const g = await Assets.gl().loadAsync(People.BASE + file + ".glb?v=1"), lib = People.clips[sex];
-    for (const c of g.animations) {
+    // the file is opened without its clips; they're unpacked one per frame, or a hundred of them hold everything up
+    const loader = new THREE.GLTFLoader(), lib = People.clips[sex], raw = {}, go = (fn) => (Assets.opened ? Game.turn(fn) : fn()); loader.setMeshoptDecoder(THREE.MeshoptDecoder); Assets.gl();
+    loader.register((parser) => ({ name: "HQ_ONE_BY_ONE", beforeRoot() { const all = parser.getDependencies; parser.getDependencies = function (t) { return t === "animation" ? Promise.resolve([]) : all.call(this, t); }; return null; } }));
+    const g = await loader.loadAsync(People.BASE + file + ".glb?v=1");
+    for (let i = 0; i < (g.parser.json.animations || []).length; i++) await go(async () => {
+      const c = raw[(await g.parser.getDependency("animation", i)).name] = await g.parser.getDependency("animation", i);
       const half = (lo) => new THREE.AnimationClip(c.name + (lo ? "|lo" : "|up"), c.duration, c.tracks.filter((t) => People.LOWER.test(t.name) === lo));
       lib[c.name] = { name: c.name, dur: c.duration, lo: half(true), up: half(false), off: 0 };
-    }
+    });
     // where in each gait the left heel lands, so blends between gaits stay in step
     const mx = new THREE.AnimationMixer(g.scene), a = new THREE.Vector3(), b = new THREE.Vector3(), L = g.scene.getObjectByName("Bip01_L_Foot"), R = g.scene.getObjectByName("Bip01_R_Foot");
     for (const [name] of People.GAIT[sex]) {
-      const c = g.animations.find((q) => q.name === name); if (!c) continue; const act = mx.clipAction(c); act.play(); let best = -9;
+      const c = raw[name]; if (!c) continue; const act = mx.clipAction(c); act.play(); let best = -9;
       for (let i = 0; i < 40; i++) {
         act.time = (i / 40) * lib[name].dur; mx.update(0); g.scene.updateMatrixWorld(true);
         const d = L.getWorldPosition(a).z - R.getWorldPosition(b).z; if (d > best) { best = d; lib[name].off = i / 40; }
@@ -115,9 +119,10 @@ const People = {
   },
   /* skin, hair and cloth respond to light differently */
   prep(g) {
-    Assets.slim(g.scene);
+    Assets.slim(g.scene); Assets.plain(g.scene); g.scene.updateMatrixWorld(true);
     g.scene.traverse((m) => {
       if (!m.isMesh) return;
+      if (m.isSkinnedMesh) { const to = m.matrixWorld.clone().invert(); m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0).applyMatrix4(to), 1.3 * to.getMaxScaleOnAxis()); }      // or three walks through every vertex to find it
       m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
       const s = m.material;
       if (s.name === "head" || s.name === "body") {
@@ -138,7 +143,7 @@ const People = {
     const root = new THREE.Group(), pivot = new THREE.Group();
     root.add(pivot); pivot.add(model); root.position.set(o.x || 0, 0, o.z || 0); root.rotation.y = o.ry || 0;
     if (o.holo) model.traverse((m) => { if (m.isMesh) { m.material = Look.holo(0x57d8ff, 1); m.castShadow = false; } });
-    const nodes = {}, faces = []; model.traverse((n) => { if (n.name) nodes[n.name.replace(/^Bip01_?/, "") || "Hips"] = n; if (n.isMesh && n.morphTargetDictionary) faces.push(n); });
+    const nodes = {}, faces = []; model.traverse((n) => { if (n.isSkinnedMesh) n.raycast = () => {};      /* nobody is clicked by their outline, and testing 30,000 triangles takes a whole frame */ if (n.name) nodes[n.name.replace(/^Bip01_?/, "") || "Hips"] = n; if (n.isMesh && n.morphTargetDictionary) faces.push(n); });
     const blob = new THREE.Mesh(People.blobGeo(), People.blobMat()); blob.rotation.x = -Math.PI / 2; blob.position.y = 0.012; blob.renderOrder = 1; root.add(blob);
     const mixer = new THREE.AnimationMixer(model);
     const eyeRest = ["LEye", "REye"].filter((k) => nodes[k]).map((k) => [nodes[k], nodes[k].quaternion.clone()]);
