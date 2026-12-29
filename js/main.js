@@ -58,6 +58,7 @@
       status.textContent = "The doors are open.";
       btn.disabled = false;
       btn.classList.add("ready");
+      Analytics.fetch();
       if (location.hash.includes("dev")) {   // dev shortcut: skip the intro, expose a shot helper
         try { localStorage.setItem("shq_tut_done", "1"); } catch (e) {}
         splash.remove(); AudioSys.init(); Game.state = "play"; Game.guide.met = true;

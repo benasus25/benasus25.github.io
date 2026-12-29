@@ -16,6 +16,7 @@
 
 const Analytics = {
   on: false, debug: false, floor: null, floorT: 0, milestones: new Set(),
+  fetch() {},   // brings in Google's script (set in init when analytics is on)
 
   init() {
     const cfg = (typeof CONTENT !== "undefined" && CONTENT.analytics) || {};
@@ -32,9 +33,15 @@ const Analytics = {
       gtag("consent", "default", { analytics_storage: "denied", region: ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH"] });
       gtag("js", new Date());
       gtag("config", cfg.ga4, { send_page_view: true });
-      const s = document.createElement("script");
-      s.async = true; s.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(cfg.ga4);
-      document.head.appendChild(s);
+      // the building needs the line first: Google's script waits for the doors (main.js calls fetch), 8 s at most
+      // so early leavers count too. Until then events queue in dataLayer.
+      Analytics.fetch = () => {
+        Analytics.fetch = () => {};
+        const s = document.createElement("script");
+        s.async = true; s.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(cfg.ga4);
+        document.head.appendChild(s);
+      };
+      setTimeout(() => Analytics.fetch(), 8000);
       Analytics.on = true;
     }
     if (cfg.clarity && /^[a-z0-9]{6,}$/i.test(cfg.clarity) && allowed) {
