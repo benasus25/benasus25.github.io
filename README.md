@@ -18,7 +18,7 @@ python -m http.server 8447
 
 Then open <http://localhost:8447>. Add `#dev` to skip the intro. Add `#analytics_debug` to log every analytics event to the console.
 
-Live at **https://benasus25.github.io/** (GitHub Pages).
+Live at **https://sparshsinha.dev/** (GitHub Pages).
 
 ## Controls
 
