@@ -40,7 +40,7 @@ const CONTENT = {
   /* Analytics — paste your GA4 measurement id (G-XXXXXXXXXX) to switch tracking on.
      Leave empty and nothing is loaded. See README → "Analytics".                  */
   analytics: {
-    ga4: "",                 // e.g. "G-ABC123XYZ9"
+    ga4: "G-7QS43N6Z1C",     // property "Sparsh HQ", stream "Sparsh HQ website"
     clarity: "",             // optional Microsoft Clarity project id (heatmaps + session replays)
     skipLocalhost: true,     // don't count your own testing on localhost
   },

@@ -52,7 +52,7 @@ All the words live in **`js/data/content.js`**: profile, labs, projects, repos, 
 
 ## Analytics
 
-`js/engine/analytics.js` integrates Google Analytics 4 (and optionally Microsoft Clarity). It's **off until you paste a GA4 measurement id** into `CONTENT.analytics.ga4`, and it skips `localhost`. Each floor is a virtual page, and opens, résumé downloads, contact clicks, dwell time and frame rate are all events. Guest-book text, emails and chat messages are never sent to analytics.
+`js/engine/analytics.js` integrates Google Analytics 4 (and optionally Microsoft Clarity). The measurement id is `CONTENT.analytics.ga4` (empty switches it off), and it skips `localhost`. Each floor is a virtual page, and opens, résumé downloads, contact clicks, dwell time and frame rate are all events. Guest-book text, emails and chat messages are never sent to analytics.
 
 ## Guest book
 
